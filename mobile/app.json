@@ -2,7 +2,7 @@
   "expo": {
     "name": "ChurchFlow",
     "slug": "churchflow",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,7 +14,46 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "art.creativeclicks.churchflow"
+      "bundleIdentifier": "art.creativeclicks.churchflow",
+      "infoPlist": {
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "UISupportsDocumentBrowser": true,
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "SongBook Pro Backup",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "art.creativeclicks.churchflow.sbp",
+              "public.data",
+              "public.content",
+              "public.archive",
+              "public.zip-archive",
+              "public.json"
+            ]
+          }
+        ],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "art.creativeclicks.churchflow.sbp",
+            "UTTypeDescription": "SongBook Pro File",
+            "UTTypeConformsTo": [
+              "public.data",
+              "public.archive"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "sbp",
+                "sbpbackup"
+              ],
+              "public.mime-type": [
+                "application/octet-stream",
+                "application/zip"
+              ]
+            }
+          }
+        ]
+      }
     },
     "android": {
       "package": "art.creativeclicks.churchflow",

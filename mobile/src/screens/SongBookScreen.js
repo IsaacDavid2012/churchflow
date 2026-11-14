@@ -26,37 +26,83 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
 
 const SHARP_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
-const KEY_OPTIONS = ['All', 'C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const FLAT_KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const MAJOR_KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const MINOR_KEYS = ['Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Am', 'Bbm', 'Bm'];
+const ALL_SONG_KEYS = [...MAJOR_KEYS, ...MINOR_KEYS];
+const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#', Cb: 'B', Fb: 'E', 'E#': 'F', 'B#': 'C' };
+const FLAT_KEY_SET = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Dm', 'Gm', 'Cm', 'Fm', 'Bbm', 'Ebm']);
+const KEY_OPTIONS = ['All', ...MAJOR_KEYS, 'Am', 'Bm', 'Cm', 'C#m', 'Dm', 'Em', 'Fm', 'F#m', 'Gm'];
+const NON_CHORD_WORDS = /^(Intro|Verse|Chorus|Bridge|Pre-?Chorus|Outro|Interlude|Instrumental|Solo|Tag|Ending|Vamp|Refrain|Coda|Turnaround|Hook|Spoken|Capo|Key|Tempo|Medley)(\b|\s|\d|:|-)/i;
 
-function transposeChord(chordStr, semitones) {
-  if (semitones === 0 || !chordStr) return chordStr;
-  const match = chordStr.match(/^([A-G][b#]?)(.*)$/);
-  if (!match) return chordStr;
-  const root = match[1];
-  const modifier = match[2] || '';
-
-  if (modifier.includes('/')) {
-    const parts = modifier.split('/');
-    return (
-      transposeChord(root + parts[0], semitones) +
-      '/' +
-      transposeChord(parts[1], semitones)
-    );
-  }
-
-  const normalized = FLAT_TO_SHARP[root] || root;
-  const idx = SHARP_KEYS.indexOf(normalized);
-  if (idx === -1) return chordStr;
-
-  let newIdx = (idx + semitones) % 12;
-  if (newIdx < 0) newIdx += 12;
-  return SHARP_KEYS[newIdx] + modifier;
+function parseKeyParts(keyStr) {
+  if (!keyStr || typeof keyStr !== 'string') return null;
+  const m = keyStr.trim().match(/^([A-G][b#]?)(m|min|minor)?$/i);
+  if (!m) return null;
+  const root = m[1].charAt(0).toUpperCase() + (m[1].slice(1) || '');
+  const norm = FLAT_TO_SHARP[root] || root;
+  const pc = SHARP_KEYS.indexOf(norm);
+  if (pc === -1) return null;
+  return { pc, isMinor: Boolean(m[2]), hasFlat: root.includes('b') };
 }
 
 function getTransposedKey(originalKey, semitones) {
-  if (semitones === 0 || !originalKey) return originalKey || 'C';
-  return transposeChord(originalKey, semitones);
+  const parts = parseKeyParts(originalKey);
+  if (!parts) return originalKey || 'C';
+  const shift = Number(semitones) || 0;
+  const newPc = ((parts.pc + shift) % 12 + 12) % 12;
+  return parts.isMinor ? MINOR_KEYS[newPc] : MAJOR_KEYS[newPc];
+}
+
+function getSemitoneDiff(fromKey, toKey) {
+  const a = parseKeyParts(fromKey);
+  const b = parseKeyParts(toKey);
+  if (!a || !b) return 0;
+  let diff = (b.pc - a.pc) % 12;
+  if (diff > 6) diff -= 12;
+  if (diff < -5) diff += 12;
+  return diff;
+}
+
+function transposeSingleChordToken(token, semitones, useFlats) {
+  const match = token.match(/^([A-G][b#]?)(.*)$/);
+  if (!match) return token;
+  const root = match[1];
+  const modifier = match[2] || '';
+  if (!/^(m|maj|min|dim|aug|sus|add|no|[0-9]|\/|\(|\+|-|$)/.test(modifier)) {
+    return token;
+  }
+  if (modifier.includes('/')) {
+    const slashIdx = modifier.indexOf('/');
+    const baseMod = modifier.slice(0, slashIdx);
+    const bassPart = modifier.slice(slashIdx + 1);
+    return (
+      transposeSingleChordToken(root + baseMod, semitones, useFlats) +
+      '/' +
+      transposeSingleChordToken(bassPart, semitones, useFlats)
+    );
+  }
+  const normalized = FLAT_TO_SHARP[root] || root;
+  const idx = SHARP_KEYS.indexOf(normalized);
+  if (idx === -1) return token;
+  const newIdx = ((idx + semitones) % 12 + 12) % 12;
+  return (useFlats ? FLAT_KEYS[newIdx] : SHARP_KEYS[newIdx]) + modifier;
+}
+
+function transposeChord(chordStr, semitones, baseKey = 'C') {
+  const shift = Number(semitones) || 0;
+  if (shift === 0 || !chordStr) return chordStr;
+  const trimmed = chordStr.trim();
+  if (!trimmed || NON_CHORD_WORDS.test(trimmed)) return chordStr;
+  const targetKey = getTransposedKey(baseKey, shift);
+  const useFlats = FLAT_KEY_SET.has(targetKey);
+  return chordStr.replace(
+    /([A-G][b#]?(?:m|maj|min|dim|aug|sus|add|no|[0-9]|\+|-|\(|\))*)(?:\/([A-G][b#]?))?/g,
+    (full, mainPart) => {
+      if (!mainPart) return full;
+      return transposeSingleChordToken(full, shift, useFlats);
+    }
+  );
 }
 
 const formatSetlistText = (setlist) => {
@@ -73,7 +119,8 @@ const formatSetlistText = (setlist) => {
     lines.push('• No songs in this setlist yet');
   } else {
     songs.forEach((s, idx) => {
-      const keyStr = s.key ? ` [Key ${s.key}]` : '';
+      const effKey = (setlist.songKeyOverrides && setlist.songKeyOverrides[s.id]) || s.targetKey || s.key;
+      const keyStr = effKey ? ` [Key ${effKey}]` : '';
       const tempoStr = s.tempo ? ` (${s.tempo} BPM)` : '';
       const artistStr = s.artist ? ` - ${s.artist}` : '';
       lines.push(`${idx + 1}. *${s.title}*${artistStr}${keyStr}${tempoStr}`);
@@ -138,7 +185,7 @@ export default function SongBookScreen({
   const [importScope, setImportScope] = useState('user'); // 'user' | 'team'
   const [importAsSetlist, setImportAsSetlist] = useState(true);
   const [importSetlistName, setImportSetlistName] = useState('');
-  const [importStrategy, setImportStrategy] = useState('skip'); // 'skip' | 'overwrite'
+  const [importStrategy, setImportStrategy] = useState('overwrite'); // 'skip' | 'overwrite'
   const [committingImport, setCommittingImport] = useState(false);
 
   // Setlist Builder Modal State (Create & Edit)
@@ -228,7 +275,9 @@ export default function SongBookScreen({
     setSelectedSetlist(setlist);
     selectedSongRef.current = song;
     selectedSetlistRef.current = setlist;
-    setSemitones(0);
+    const overrideKey = setlist?.songKeyOverrides?.[song?.id] || song?.targetKey || null;
+    const initialSemitones = overrideKey ? getSemitoneDiff(song?.key || 'C', overrideKey) : 0;
+    setSemitones(initialSemitones);
     setIsAutoScrolling(false);
     setIsReaderOpen(true);
 
@@ -246,6 +295,9 @@ export default function SongBookScreen({
     try {
       const data = await api.getSongbookSong(song.id);
       setFullSong(data);
+      if (overrideKey && data?.key) {
+        setSemitones(getSemitoneDiff(data.key, overrideKey));
+      }
     } catch (err) {
       console.error('Failed to load song content:', err);
       if (!song?.content) {
@@ -382,7 +434,7 @@ export default function SongBookScreen({
   const handlePickSbpFile = async () => {
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['*/*', 'application/octet-stream', 'application/zip'],
+        type: '*/*',
         copyToCacheDirectory: true,
       });
 
@@ -408,16 +460,22 @@ export default function SongBookScreen({
       let fileBase64 = null;
       let fileName = customFileName || 'Imported.sbp';
 
-      if (uri.startsWith('content://') || uri.startsWith('file://')) {
+      if (!customFileName && uri) {
+        const segments = uri.split('/');
+        const rawLast = decodeURIComponent(segments[segments.length - 1] || 'Imported.sbp');
+        if (rawLast && !rawLast.startsWith('content:')) {
+          fileName = rawLast;
+        }
+      }
+
+      try {
         fileBase64 = await FileSystem.readAsStringAsync(uri, {
           encoding: FileSystem.EncodingType.Base64,
         });
-        if (!customFileName) {
-          const segments = uri.split('/');
-          fileName = decodeURIComponent(segments[segments.length - 1] || 'Imported.sbp');
-        }
-      } else {
-        fileBase64 = await FileSystem.readAsStringAsync(uri, {
+      } catch (readErr) {
+        const tempUri = `${FileSystem.cacheDirectory}sbp_import_${Date.now()}.sbp`;
+        await FileSystem.copyAsync({ from: uri, to: tempUri });
+        fileBase64 = await FileSystem.readAsStringAsync(tempUri, {
           encoding: FileSystem.EncodingType.Base64,
         });
       }
@@ -426,8 +484,9 @@ export default function SongBookScreen({
         throw new Error('Could not read file data');
       }
 
+      const cleanBase64 = fileBase64.replace(/^data:[^;]+;base64,/, '').trim();
       const parsed = await api.parseSongbookBackup({
-        fileBase64,
+        fileBase64: cleanBase64,
         fileName,
       });
 
@@ -999,7 +1058,11 @@ export default function SongBookScreen({
 
         while ((match = regex.exec(line)) !== null) {
           parts.push({
-            chord: transposeChord(match[1], semitones),
+            chord: transposeChord(
+              match[1],
+              semitones,
+              fullSong?.key || selectedSong?.key || 'C'
+            ),
             text: match[2] || '',
           });
         }
@@ -1736,7 +1799,7 @@ export default function SongBookScreen({
                 Key:
               </Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                {SHARP_KEYS.map((k) => (
+                {ALL_SONG_KEYS.map((k) => (
                   <TouchableOpacity
                     key={k}
                     style={[
@@ -2063,9 +2126,9 @@ export default function SongBookScreen({
                     </View>
 
                     {/* Key override picker */}
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxWidth: 110 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxWidth: 120 }}>
                       <View style={{ flexDirection: 'row', gap: 2 }}>
-                        {SHARP_KEYS.slice(0, 7).map((k) => (
+                        {(parseKeyParts(song.key)?.isMinor ? MINOR_KEYS : MAJOR_KEYS).map((k) => (
                           <TouchableOpacity
                             key={k}
                             style={[

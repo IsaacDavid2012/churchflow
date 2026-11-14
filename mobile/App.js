@@ -132,10 +132,10 @@ export default function App() {
         rawUrl.toLowerCase().endsWith('.sbp') ||
         rawUrl.toLowerCase().endsWith('.sbpbackup') ||
         rawUrl.startsWith('content://') ||
-        (rawUrl.startsWith('file://') && (rawUrl.includes('.sbp') || rawUrl.includes('WhatsApp') || rawUrl.includes('SongBook')))
+        rawUrl.startsWith('file://')
       ) {
         setPendingSbpUri(rawUrl);
-        switchTab('songbook');
+        setActiveTab('songbook');
         return;
       }
 

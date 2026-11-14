@@ -302,18 +302,25 @@ export default function MinistryHubScreen({ ministry, user, isDark = false, onBa
   };
 
   const handleRemoveMember = (musicianId, name) => {
-    if (!canManageMembers) return;
-    Alert.alert('Remove Member', `Remove ${name} from ${ministry.name}?`, [
+    if (!isAdmin) {
+      Alert.alert('Permission Denied', 'Only Admins can remove members.');
+      return;
+    }
+    Alert.alert('Remove Member', `Remove ${name} from ${ministry.name}? This action can only be done by an Admin.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',
         style: 'destructive',
         onPress: async () => {
           try {
-            await api.removeMinistryMember(ministry.id, musicianId);
+            if (typeof api.removeMinistryMember === 'function') {
+              await api.removeMinistryMember(ministry.id, musicianId);
+            } else if (typeof api.request === 'function') {
+              await api.request(`/ministries/${ministry.id}/members/${musicianId}`, { method: 'DELETE' });
+            }
             loadMembers();
           } catch (err) {
-            Alert.alert('Error', err.message || 'Could not remove member');
+            Alert.alert('Error', err.response?.data?.error || err.message || 'Could not remove member');
           }
         },
       },
@@ -793,8 +800,8 @@ export default function MinistryHubScreen({ ministry, user, isDark = false, onBa
                           </TouchableOpacity>
                         )}
 
-                        {/* Remove Button */}
-                        {canManageMembers && (
+                        {/* Remove Button (Admin ONLY) */}
+                        {isAdmin && (
                           <TouchableOpacity
                             style={styles.removeBtn}
                             onPress={() => handleRemoveMember(m.musician_id, m.name)}

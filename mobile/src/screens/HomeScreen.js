@@ -2149,6 +2149,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginBottom: 12,
   },
+  input: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    marginBottom: 12,
+  },
   modalTextArea: {
     borderRadius: 12,
     borderWidth: 1,

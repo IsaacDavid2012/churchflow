@@ -476,11 +476,23 @@ class ApiClient {
     return this.getMusicians(params);
   }
 
+  async getMusician(id) {
+    return this.request(`/musicians/${id}`);
+  }
+
+  async getPerson(id) {
+    return this.getMusician(id);
+  }
+
   async createMusician(musicianData) {
     return this.request('/musicians', {
       method: 'POST',
       body: JSON.stringify(musicianData),
     });
+  }
+
+  async createPerson(personData) {
+    return this.createMusician(personData);
   }
 
   async updateMusician(id, musicianData) {
@@ -490,10 +502,18 @@ class ApiClient {
     });
   }
 
+  async updatePerson(id, personData) {
+    return this.updateMusician(id, personData);
+  }
+
   async deleteMusician(id) {
     return this.request(`/musicians/${id}`, {
       method: 'DELETE',
     });
+  }
+
+  async deletePerson(id) {
+    return this.deleteMusician(id);
   }
 
   // --- Positions Template ---
