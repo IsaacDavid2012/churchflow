@@ -1,0 +1,107 @@
+{
+  "seeded": true,
+  "users": {
+    "admin": {
+      "id": "b9da5eb0-6052-4cc2-a395-80e2fe9b0962",
+      "username": "audit_admin",
+      "role": "admin"
+    },
+    "pastor": {
+      "id": "ad49e241-8c0d-42c9-9407-75074d06e9d6",
+      "username": "audit_pastor",
+      "role": "pastor"
+    },
+    "manager": {
+      "id": "d674e763-d5b3-4f62-9450-e95879b319ad",
+      "username": "audit_manager",
+      "role": "manager"
+    },
+    "leader": {
+      "id": "c5b95095-8e18-49bf-acc2-64259d7c182b",
+      "username": "audit_leader",
+      "role": "leader"
+    },
+    "member": {
+      "id": "f83fac4f-84a7-4fc7-9e9d-1a7618898fe8",
+      "username": "audit_member",
+      "role": "member"
+    }
+  },
+  "counts": {
+    "musicians": 200,
+    "services": 500,
+    "songs": 50,
+    "positions": 10
+  }
+}
+                                                                         QUERY PLAN                                                                          
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=56.14..56.27 rows=50 width=36) (actual time=0.177..0.182 rows=50 loops=1)
+   Sort Key: s.service_date DESC
+   Sort Method: quicksort  Memory: 28kB
+   CTE paged_services
+     ->  Limit  (cost=0.27..12.22 rows=50 width=713) (actual time=0.016..0.041 rows=50 loops=1)
+           ->  Index Scan Backward using idx_services_date on services s_1  (cost=0.27..48.56 rows=202 width=713) (actual time=0.015..0.038 rows=50 loops=1)
+   ->  Hash Left Join  (cost=38.50..42.51 rows=50 width=36) (actual time=0.116..0.131 rows=50 loops=1)
+         Hash Cond: (s.id = pc.service_id)
+         ->  Hash Right Join  (cost=23.57..27.45 rows=50 width=28) (actual time=0.100..0.107 rows=50 loops=1)
+               Hash Cond: (a.service_id = s.id)
+               ->  HashAggregate  (cost=21.95..23.37 rows=142 width=32) (actual time=0.005..0.006 rows=0 loops=1)
+                     Group Key: a.service_id
+                     Batches: 1  Memory Usage: 40kB
+                     ->  Hash Join  (cost=1.62..20.88 rows=142 width=74) (actual time=0.004..0.004 rows=0 loops=1)
+                           Hash Cond: (a.service_id = ps.id)
+                           ->  Seq Scan on availability a  (cost=0.00..15.70 rows=570 width=74) (actual time=0.003..0.003 rows=0 loops=1)
+                           ->  Hash  (cost=1.00..1.00 rows=50 width=16) (never executed)
+                                 ->  CTE Scan on paged_services ps  (cost=0.00..1.00 rows=50 width=16) (never executed)
+               ->  Hash  (cost=1.00..1.00 rows=50 width=20) (actual time=0.078..0.078 rows=50 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                     ->  CTE Scan on paged_services s  (cost=0.00..1.00 rows=50 width=20) (actual time=0.020..0.061 rows=50 loops=1)
+         ->  Hash  (cost=14.31..14.31 rows=49 width=24) (actual time=0.002..0.003 rows=0 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 8kB
+               ->  Subquery Scan on pc  (cost=13.33..14.31 rows=49 width=24) (actual time=0.002..0.002 rows=0 loops=1)
+                     ->  HashAggregate  (cost=13.33..13.82 rows=49 width=24) (actual time=0.001..0.002 rows=0 loops=1)
+                           Group Key: spi.service_id
+                           Batches: 1  Memory Usage: 24kB
+                           ->  Hash Join  (cost=1.62..13.09 rows=49 width=16) (actual time=0.001..0.001 rows=0 loops=1)
+                                 Hash Cond: (spi.service_id = ps_1.id)
+                                 ->  Seq Scan on service_plan_items spi  (cost=0.00..10.75 rows=59 width=16) (actual time=0.001..0.001 rows=0 loops=1)
+                                       Filter: ((item_type)::text <> 'song'::text)
+                                 ->  Hash  (cost=1.00..1.00 rows=50 width=16) (never executed)
+                                       ->  CTE Scan on paged_services ps_1  (cost=0.00..1.00 rows=50 width=16) (never executed)
+ Planning Time: 2.653 ms
+ Execution Time: 0.393 ms
+(35 rows)
+
+TypeError: fetch failed
+    at node:internal/deps/undici/undici:16381:13
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async main (/jarvis/code/servesync/audit/repro/phase7_load_test.js:38:20) {
+  [cause]: Error: connect ECONNREFUSED 127.0.0.1:3099
+      at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1631:16) {
+    errno: -111,
+    code: 'ECONNREFUSED',
+    syscall: 'connect',
+    address: '127.0.0.1',
+    port: 3099
+  }
+}
+=== PHASE 7: LOAD TEST (10 / 50 / 200 CONCURRENT) ===
+GET /services (500 rows)     | c=10  | rps=1738.0 | ok=299 err=4050 | p50=4.4ms p95=19.4ms p99=24.0ms
+GET /musicians (200 rows)    | c=10  | rps=2691.0 | ok=0 err=6735 | p50=3.5ms p95=5.1ms p99=6.1ms
+GET /feed                    | c=10  | rps=2836.1 | ok=0 err=7093 | p50=3.4ms p95=4.7ms p99=5.6ms
+GET /approvals               | c=10  | rps=2881.3 | ok=0 err=7211 | p50=3.3ms p95=4.6ms p99=5.5ms
+GET /services (500 rows)     | c=50  | rps=2978.7 | ok=0 err=7491 | p50=16.3ms p95=19.0ms p99=21.7ms
+GET /musicians (200 rows)    | c=50  | rps=2948.2 | ok=0 err=7406 | p50=16.5ms p95=20.0ms p99=23.1ms
+GET /feed                    | c=50  | rps=3019.6 | ok=0 err=7600 | p50=16.1ms p95=18.9ms p99=21.4ms
+GET /approvals               | c=50  | rps=2996.5 | ok=0 err=7530 | p50=16.3ms p95=18.9ms p99=21.6ms
+GET /services (500 rows)     | c=200 | rps=2943.3 | ok=0 err=7546 | p50=66.3ms p95=75.4ms p99=85.9ms
+GET /musicians (200 rows)    | c=200 | rps=2928.9 | ok=0 err=7518 | p50=67.2ms p95=74.6ms p99=82.6ms
+GET /feed                    | c=200 | rps=2869.0 | ok=0 err=7339 | p50=67.6ms p95=83.6ms p99=88.7ms
+GET /approvals               | c=200 | rps=2900.9 | ok=0 err=7448 | p50=68.0ms p95=76.0ms p99=79.0ms
+GET /api/services status: 429 X-Total-Count: null rows returned: undefined
+GET /services (after F-11) | c=10 | rps=1453.1 | ok=0 err=100 | p50=5.7ms p95=14.3ms p99=14.6ms
+GET /services (after F-11) | c=50 | rps=1595.3 | ok=0 err=100 | p50=24.4ms p95=36.1ms p99=36.7ms
+GET /api/services status: 200 X-Total-Count: 500 rows returned: 50
+GET /services (after F-11) | c=10 | rps=403.1 | ok=100 err=0 | p50=21.2ms p95=56.9ms p99=65.2ms
+GET /services (after F-11) | c=50 | rps=473.9 | ok=100 err=0 | p50=57.0ms p95=197.8ms p99=204.7ms

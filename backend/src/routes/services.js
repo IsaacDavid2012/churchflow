@@ -3,8 +3,14 @@ const router = express.Router();
 const { v4: uuidv4 } = require('uuid');
 const db = require('../config/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
-const { ROLES } = require('../../../shared/roles');
+const { ROLES, hasRole } = require('../../../shared/roles');
+const { serializeMusician } = require('../utils/piiSerializer');
 const whatsappService = require('../services/whatsappService');
+const analyticsService = require('../services/analyticsService');
+const templateService = require('../services/templateService');
+const swapService = require('../services/swapService');
+const rehearsalService = require('../services/rehearsalService');
+const { z, uuidSchema, swapBodySchema, rehearsalBodySchema, validate } = require('../validation');
 const {
   autoShuffleService,
   manualOverrideSlot,
@@ -17,11 +23,246 @@ const {
 router.use(authMiddleware);
 router.use('/types', require('./serviceTypes'));
 
-// GET /api/services - List all services
+// GET /api/services/analytics/overview - Fairness, Burnout & Song Analytics
+router.get('/analytics/overview', async (req, res) => {
+  try {
+    const [team, songs] = await Promise.all([
+      analyticsService.getTeamFairnessAndBurnout(db),
+      analyticsService.getSongAnalytics(db),
+    ]);
+    res.json({ ...team, ...songs });
+  } catch (err) {
+    console.error('Analytics overview error:', err);
+    res.status(500).json({ error: 'Failed to load analytics' });
+  }
+});
+
+// Service-Type Templates (1-Click Service Creation)
+router.get('/templates/:typeName', async (req, res) => {
+  try {
+    const template = await templateService.getTemplateByTypeName(db, req.params.typeName);
+    res.json({ template });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load template' });
+  }
+});
+
+router.post('/templates', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
+  try {
+    const { service_type_name, position_ids = [], default_time = '10:00 AM', default_runsheet = [], notes = '' } = req.body || {};
+    if (!service_type_name) return res.status(400).json({ error: 'service_type_name is required' });
+    const template = await templateService.upsertTemplate(db, {
+      serviceTypeName: service_type_name,
+      positionIds: position_ids,
+      defaultTime: default_time,
+      defaultRunsheet: default_runsheet,
+      notes,
+    });
+    res.status(201).json({ success: true, template });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save template' });
+  }
+});
+
+router.post('/from-template', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
+  try {
+    const { service_type_name, service_date, campus_id = null, theme = '' } = req.body || {};
+    if (!service_type_name || !service_date) {
+      return res.status(400).json({ error: 'service_type_name and service_date are required' });
+    }
+    const result = await templateService.createServiceFromTemplate(db, {
+      serviceTypeName: service_type_name,
+      serviceDate: service_date,
+      campusId: campus_id,
+      theme,
+    });
+    res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to create service from template' });
+  }
+});
+
+// Peer Swap & Rehearsal Routes
+router.get('/:id/swaps', async (req, res) => {
+  try {
+    const swaps = await swapService.listSwapsForService(db, req.params.id);
+    res.json({ swaps });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load swap requests' });
+  }
+});
+
+async function isOwnMusician(user, musicianId) {
+  if (!user?.id || !musicianId) return false;
+  if (hasRole(user.role, [ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER])) return true;
+  const mRes = await db.query('SELECT user_id FROM musicians WHERE id = $1 LIMIT 1', [musicianId]);
+  return Boolean(mRes.rows[0]?.user_id && String(mRes.rows[0].user_id) === String(user.id));
+}
+
+router.post('/:id/swaps', validate({ params: z.object({ id: uuidSchema }), body: swapBodySchema }), async (req, res) => {
+  try {
+    const { position_id, requester_musician_id, target_musician_id, reason = '' } = req.body || {};
+    if (!(await isOwnMusician(req.user, requester_musician_id))) {
+      return res.status(403).json({ error: 'Forbidden: You can only request swaps for your own assignment' });
+    }
+    const swap = await swapService.createSwapRequest(db, {
+      serviceId: req.params.id,
+      positionId: position_id,
+      requesterMusicianId: requester_musician_id,
+      targetMusicianId: target_musician_id,
+      reason,
+    });
+    res.status(201).json({ success: true, swap });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Failed to create swap request' });
+  }
+});
+
+router.post('/swaps/:swapId/respond', async (req, res) => {
+  try {
+    const { responder_musician_id, accept = true } = req.body || {};
+    if (!(await isOwnMusician(req.user, responder_musician_id))) {
+      return res.status(403).json({ error: 'Forbidden: You can only respond to swaps addressed to you' });
+    }
+    const result = await swapService.respondToSwapRequest(db, req.params.swapId, {
+      responderMusicianId: responder_musician_id,
+      accept: Boolean(accept),
+    });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Failed to respond to swap' });
+  }
+});
+
+router.get('/:id/rehearsal', async (req, res) => {
+  try {
+    const rehearsal = await rehearsalService.getRehearsalForService(db, req.params.id);
+    res.json({ rehearsal });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load rehearsal' });
+  }
+});
+
+router.post('/:id/rehearsal', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), validate({ params: z.object({ id: uuidSchema }), body: rehearsalBodySchema }), async (req, res) => {
+  try {
+    const { rehearsal_date, call_time, location = 'Main Sanctuary', notes = '' } = req.body || {};
+    if (!rehearsal_date || !call_time) {
+      return res.status(400).json({ error: 'rehearsal_date and call_time are required' });
+    }
+    const rehearsal = await rehearsalService.upsertRehearsal(db, req.params.id, {
+      rehearsalDate: rehearsal_date,
+      callTime: call_time,
+      location,
+      notes,
+    });
+    res.status(201).json({ success: true, rehearsal });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save rehearsal' });
+  }
+});
+
+router.post('/:id/rehearsal/attendance', async (req, res) => {
+  try {
+    const { musician_id, status = 'attending' } = req.body || {};
+    if (!musician_id) return res.status(400).json({ error: 'musician_id is required' });
+    if (!(await isOwnMusician(req.user, musician_id))) {
+      return res.status(403).json({ error: 'Forbidden: You can only update your own rehearsal attendance' });
+    }
+    const rehearsal = await rehearsalService.getRehearsalForService(db, req.params.id);
+    if (!rehearsal) return res.status(404).json({ error: 'No rehearsal scheduled for this service' });
+    const record = await rehearsalService.setRehearsalAttendance(db, rehearsal.id, musician_id, status);
+    res.json({ success: true, attendance: record });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to update rehearsal attendance' });
+  }
+});
+
+// GET /api/services - List services (pre-aggregated CTEs, optional ?limit, ?offset, ?from_date, ?to_date, X-Total-Count)
 router.get('/', async (req, res) => {
   try {
+    const { limit, offset, from_date, to_date } = req.query;
+    const params = [];
+    const whereClauses = [];
+
+    if (from_date) {
+      params.push(from_date);
+      whereClauses.push(`s.service_date >= $${params.length}`);
+    }
+    if (to_date) {
+      params.push(to_date);
+      whereClauses.push(`s.service_date <= $${params.length}`);
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const countRes = await db.query(`SELECT COUNT(*) FROM services s ${whereSql}`, params);
+    const totalCount = parseInt(countRes.rows[0]?.count || '0', 10);
+    res.setHeader('X-Total-Count', String(totalCount));
+
+    const resolvedLimit = limit !== undefined ? Math.min(500, Math.max(1, parseInt(limit, 10) || 50)) : 50;
+    const resolvedOffset = offset !== undefined ? Math.max(0, parseInt(offset, 10) || 0) : 0;
+
+    params.push(resolvedLimit, resolvedOffset);
+    const limitParam = `$${params.length - 1}`;
+    const offsetParam = `$${params.length}`;
+
     const query = `
-      SELECT 
+      WITH paged_services AS (
+        SELECT s.*
+        FROM services s
+        ${whereSql}
+        ORDER BY s.service_date DESC
+        LIMIT ${limitParam} OFFSET ${offsetParam}
+      ),
+      plan_counts AS (
+        SELECT spi.service_id, COUNT(*) AS cnt
+        FROM service_plan_items spi
+        JOIN paged_services ps ON ps.id = spi.service_id
+        WHERE spi.item_type != 'song'
+        GROUP BY spi.service_id
+      ),
+      avail_counts AS (
+        SELECT a.service_id,
+               COUNT(*) FILTER (WHERE a.status = 'available') AS available_count,
+               COUNT(*) FILTER (WHERE a.status = 'declined') AS declined_count
+        FROM availability a
+        JOIN paged_services ps ON ps.id = a.service_id
+        GROUP BY a.service_id
+      ),
+      assign_stats AS (
+        SELECT asg.service_id,
+               COUNT(*) FILTER (
+                 WHERE asg.musician_id IS NOT NULL AND asg.status = 'confirmed'
+                   AND (ps.position_ids IS NULL OR asg.position_id = ANY(ps.position_ids))
+               ) AS confirmed_assignments_count,
+               COUNT(*) FILTER (
+                 WHERE asg.musician_id IS NOT NULL
+                   AND (ps.position_ids IS NULL OR asg.position_id = ANY(ps.position_ids))
+               ) AS total_assignments_count,
+               COALESCE(
+                 json_agg(
+                   json_build_object(
+                     'positionName', pt.name,
+                     'primary', json_build_object('name', m_asg.name)
+                   )
+                   ORDER BY pt.sort_order ASC, pt.name ASC
+                 ) FILTER (
+                   WHERE asg.role_slot = 'primary'
+                     AND asg.musician_id IS NOT NULL
+                     AND asg.status != 'declined'
+                     AND (ps.position_ids IS NULL OR pt.id = ANY(ps.position_ids))
+                 ),
+                 '[]'::json
+               ) AS lineup
+        FROM assignments asg
+        JOIN paged_services ps ON ps.id = asg.service_id
+        JOIN positions_template pt ON pt.id = asg.position_id
+        LEFT JOIN musicians m_asg ON m_asg.id = asg.musician_id
+        GROUP BY asg.service_id
+      ),
+      total_pos AS (
+        SELECT COUNT(*) AS cnt FROM positions_template
+      )
+      SELECT
         s.id,
         s.service_date::text AS service_date,
         s.service_time,
@@ -38,42 +279,26 @@ router.get('/', async (req, res) => {
         s.created_at,
         s.updated_at,
         wl.name AS worship_leader_name,
-        (SELECT COUNT(*) FROM service_plan_items spi WHERE spi.service_id = s.id AND spi.item_type != 'song') AS plan_items_count,
-        (SELECT COUNT(*) FROM positions_template pt_c WHERE s.position_ids IS NULL OR pt_c.id = ANY(s.position_ids)) AS required_positions_count,
-        COALESCE(
-          (
-            SELECT json_agg(
-              json_build_object(
-                'positionName', pt.name,
-                'primary', json_build_object('name', m_asg.name)
-              )
-              ORDER BY pt.sort_order ASC, pt.name ASC
-            )
-            FROM assignments asg_l
-            JOIN positions_template pt ON pt.id = asg_l.position_id
-            JOIN musicians m_asg ON m_asg.id = asg_l.musician_id
-            WHERE asg_l.service_id = s.id
-              AND asg_l.role_slot = 'primary'
-              AND asg_l.musician_id IS NOT NULL
-              AND asg_l.status != 'declined'
-              AND (s.position_ids IS NULL OR pt.id = ANY(s.position_ids))
-          ),
-          '[]'::json
-        ) AS lineup,
-        COUNT(DISTINCT a.musician_id) FILTER (WHERE a.status = 'available') AS available_count,
-        COUNT(DISTINCT a.musician_id) FILTER (WHERE a.status = 'declined') AS declined_count,
-        COUNT(DISTINCT asg.id) FILTER (WHERE asg.musician_id IS NOT NULL AND asg.status = 'confirmed' AND (s.position_ids IS NULL OR asg.position_id = ANY(s.position_ids))) AS confirmed_assignments_count,
-        COUNT(DISTINCT asg.id) FILTER (WHERE asg.musician_id IS NOT NULL AND (s.position_ids IS NULL OR asg.position_id = ANY(s.position_ids))) AS total_assignments_count
-      FROM services s
+        COALESCE(pc.cnt, 0) AS plan_items_count,
+        CASE
+          WHEN s.position_ids IS NOT NULL THEN COALESCE(array_length(s.position_ids, 1), 0)
+          ELSE (SELECT cnt FROM total_pos)
+        END AS required_positions_count,
+        COALESCE(ast.lineup, '[]'::json) AS lineup,
+        COALESCE(av.available_count, 0) AS available_count,
+        COALESCE(av.declined_count, 0) AS declined_count,
+        COALESCE(ast.confirmed_assignments_count, 0) AS confirmed_assignments_count,
+        COALESCE(ast.total_assignments_count, 0) AS total_assignments_count
+      FROM paged_services s
       LEFT JOIN campuses c ON c.id = s.campus_id
       LEFT JOIN musicians wl ON wl.id = s.worship_leader_id
-      LEFT JOIN availability a ON a.service_id = s.id
-      LEFT JOIN assignments asg ON asg.service_id = s.id
-      GROUP BY s.id, c.name, wl.name
+      LEFT JOIN plan_counts pc ON pc.service_id = s.id
+      LEFT JOIN avail_counts av ON av.service_id = s.id
+      LEFT JOIN assign_stats ast ON ast.service_id = s.id
       ORDER BY s.service_date DESC
     `;
 
-    const result = await db.query(query);
+    const result = await db.query(query, params);
     res.json(result.rows);
   } catch (err) {
     console.error('Fetch services error:', err);
@@ -519,8 +744,15 @@ router.post(['/:id/select-worship-leader', '/:id/worship-leader'], requireRole([
 
     let wlName = 'None';
     if (worship_leader_id) {
-      const mRes = await db.query('SELECT name FROM musicians WHERE id = $1', [worship_leader_id]);
-      if (mRes.rows.length > 0) wlName = mRes.rows[0].name;
+      const mRes = await db.query('SELECT name, roles FROM musicians WHERE id = $1', [worship_leader_id]);
+      if (mRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Selected team member not found' });
+      }
+      const m = mRes.rows[0];
+      if (!matchesRole('Worship Leader', m.roles) && !matchesRole('Team Lead', m.roles)) {
+        return res.status(400).json({ error: `${m.name} is not eligible for Worship Leader / Team Lead` });
+      }
+      wlName = m.name;
     }
 
     await db.query('UPDATE services SET worship_leader_id = $1, updated_at = NOW() WHERE id = $2', [
@@ -534,9 +766,9 @@ router.post(['/:id/select-worship-leader', '/:id/worship-leader'], requireRole([
       if (worship_leader_id) {
         await db.query(
           `INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status, assigned_at)
-           VALUES ($1, $2, $3, 'primary', 'confirmed', NOW())
+           VALUES ($1, $2, $3, 'primary', 'pending', NOW())
            ON CONFLICT (service_id, position_id, role_slot)
-           DO UPDATE SET musician_id = EXCLUDED.musician_id, status = 'confirmed', assigned_at = NOW()`,
+           DO UPDATE SET musician_id = EXCLUDED.musician_id, status = 'pending', assigned_at = NOW()`,
           [id, wlPosId, worship_leader_id]
         );
       } else {
@@ -591,43 +823,81 @@ router.post('/:id/shuffle', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGE
   }
 });
 
-// POST /api/services/:id/override or /:id/assignments/override (Admin, Pastor, Manager only)
+// POST /api/services/:id/override or /:id/assignments/override (Admin, Pastor, Manager, Leader)
 router.post(['/:id/override', '/:id/assignments/override'], requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
   const { id } = req.params;
-  const { position_id, role_slot, musician_id, notes, auto_roster = false } = req.body;
+  const { position_id, role_slot, musician_id, notes, auto_roster = false, notify_whatsapp = false } = req.body;
 
   if (!position_id || !role_slot) {
     return res.status(400).json({ error: 'position_id and role_slot are required' });
   }
 
   try {
-    const result = await manualOverrideSlot(db, id, position_id, role_slot, musician_id || null, notes || '');
-
     const posRes = await db.query('SELECT name FROM positions_template WHERE id = $1', [position_id]);
-    const posName = posRes.rows[0]?.name || 'Position';
+    if (posRes.rows.length === 0) return res.status(404).json({ error: 'Position not found' });
+    const posName = posRes.rows[0].name;
+
     let musName = 'Unassigned';
+    let assignedMusician = null;
     if (musician_id) {
-      const mRes = await db.query('SELECT name FROM musicians WHERE id = $1', [musician_id]);
-      musName = mRes.rows[0]?.name || 'Member';
+      const mRes = await db.query('SELECT id, name, phone, roles FROM musicians WHERE id = $1', [musician_id]);
+      if (mRes.rows.length === 0) return res.status(404).json({ error: 'Team member not found' });
+      assignedMusician = mRes.rows[0];
+      if (!matchesRole(posName, assignedMusician.roles)) {
+        return res.status(400).json({ error: `${assignedMusician.name} is not eligible for ${posName}` });
+      }
+      musName = assignedMusician.name || 'Member';
     }
+
+    const result = await manualOverrideSlot(db, id, position_id, role_slot, musician_id || null, notes || '');
 
     let shuffleResult = null;
     if (musician_id && auto_roster === true) {
       shuffleResult = await autoShuffleService(db, id, { includeBackup: false, preserveExisting: true });
     }
 
-    const msg = `Manual assignment: ${posName} set to ${musName} by ${req.user.name}${shuffleResult ? ' (and remaining positions auto-filled).' : ''}`;
+    let whatsappResult = null;
+    if (notify_whatsapp && assignedMusician && assignedMusician.phone) {
+      const sRes = await db.query('SELECT * FROM services WHERE id = $1', [id]);
+      const service = sRes.rows[0];
+      if (service) {
+        const sendRes = await whatsappService.sendSingleVolunteerScheduleUpdate({
+          musician: assignedMusician,
+          service,
+          positionName: posName,
+          positionId: position_id,
+          isFinalised: false,
+          dbClient: db,
+        });
+        whatsappResult = {
+          sent: Boolean(sendRes.success),
+          musician: assignedMusician.name,
+          phone: assignedMusician.phone,
+          error: sendRes.error || null,
+        };
+      }
+    }
+
+    const msg = `Manual assignment: ${posName} set to ${musName} by ${req.user.name}${shuffleResult ? ' (and remaining positions auto-filled)' : ''}${whatsappResult?.sent ? ' [WhatsApp invite sent]' : ''}.`;
     await db.query(
       'INSERT INTO notifications_log (service_id, type, message, metadata) VALUES ($1, $2, $3, $4)',
       [
         id,
         'manual_override',
         msg,
-        JSON.stringify({ positionId: position_id, roleSlot: role_slot, musicianId: musician_id, autoRoster: auto_roster, updatedBy: req.user.name }),
+        JSON.stringify({
+          positionId: position_id,
+          roleSlot: role_slot,
+          musicianId: musician_id,
+          autoRoster: auto_roster,
+          notifyWhatsapp: Boolean(notify_whatsapp),
+          whatsappSent: Boolean(whatsappResult?.sent),
+          updatedBy: req.user.name,
+        }),
       ]
     );
 
-    res.json({ success: true, message: msg, assignment: result, shuffleResult });
+    res.json({ success: true, message: msg, assignment: result, shuffleResult, whatsappResult });
   } catch (err) {
     console.error('Manual override error:', err);
     res.status(500).json({ error: err.message || 'Manual override failed' });
@@ -735,18 +1005,69 @@ router.get('/:id/candidates/:positionId', async (req, res) => {
       };
     });
 
-    // If only_matching is true or requested, filter candidates to those who play this instrument
-    if (only_matching === 'true') {
+    // Strictly return only candidates eligible for this role by default
+    if (only_matching !== 'false') {
       candidates = candidates.filter((c) => c.has_role);
     }
 
     res.json({
       position: pos,
-      candidates,
+      candidates: candidates.map((c) => serializeMusician(c, req.user)),
     });
   } catch (err) {
     console.error('Candidate fetch error:', err);
     res.status(500).json({ error: 'Failed to fetch candidate list' });
+  }
+});
+
+// DELETE /api/services/:id/positions/:positionId - Remove a cancelled role from this service only
+router.delete('/:id/positions/:positionId', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
+  const { id, positionId } = req.params;
+
+  try {
+    const sRes = await db.query('SELECT id, position_ids FROM services WHERE id = $1', [id]);
+    if (sRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Service not found' });
+    }
+    const service = sRes.rows[0];
+
+    const posRes = await db.query('SELECT id, name FROM positions_template WHERE id = $1', [positionId]);
+    if (posRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Position not found' });
+    }
+    const posName = posRes.rows[0].name;
+
+    let currentIds = Array.isArray(service.position_ids) && service.position_ids.length > 0
+      ? service.position_ids
+      : null;
+
+    if (!currentIds) {
+      const allPosRes = await db.query('SELECT id FROM positions_template ORDER BY sort_order ASC, name ASC');
+      currentIds = allPosRes.rows.map((r) => r.id);
+    }
+
+    const updatedIds = currentIds.filter((pid) => String(pid) !== String(positionId));
+    if (updatedIds.length === 0) {
+      return res.status(400).json({ error: 'Cannot remove the last remaining role from a service.' });
+    }
+
+    await db.query('UPDATE services SET position_ids = $1, updated_at = NOW() WHERE id = $2', [
+      updatedIds,
+      id,
+    ]);
+
+    await db.query('DELETE FROM assignments WHERE service_id = $1 AND position_id = $2', [id, positionId]);
+
+    const msg = `Removed cancelled role "${posName}" from this service by ${req.user?.name || 'Admin'}.`;
+    await db.query(
+      'INSERT INTO notifications_log (service_id, type, message, metadata) VALUES ($1, $2, $3, $4)',
+      [id, 'role_removed', msg, JSON.stringify({ positionId, positionName: posName, removedBy: req.user?.name })]
+    );
+
+    res.json({ success: true, message: msg, position_ids: updatedIds, removedPositionId: positionId });
+  } catch (err) {
+    console.error('Remove service position error:', err);
+    res.status(500).json({ error: 'Failed to remove role from service' });
   }
 });
 
@@ -757,6 +1078,134 @@ router.get('/whatsapp/status', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MAN
     res.json({ ready, gateway: ready ? 'connected' : 'disconnected' });
   } catch (err) {
     res.status(500).json({ ready: false, error: err.message });
+  }
+});
+
+// POST /api/services/:id/whatsapp-notify-member - Send direct WhatsApp alert to ONE specific person on the schedule
+// Accessible by Admin, Pastor, Manager, and Leaders so changing a single person does not require messaging everyone.
+router.post('/:id/whatsapp-notify-member', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
+  const { id } = req.params;
+  const { musician_id, position_id, custom_message = null, mode = 'auto' } = req.body || {};
+
+  if (!musician_id) {
+    return res.status(400).json({ error: 'musician_id is required to notify a single member' });
+  }
+
+  try {
+    const sRes = await db.query('SELECT * FROM services WHERE id = $1', [id]);
+    if (sRes.rows.length === 0) return res.status(404).json({ error: 'Service not found' });
+    const service = sRes.rows[0];
+
+    const mRes = await db.query('SELECT id, name, phone FROM musicians WHERE id = $1', [musician_id]);
+    if (mRes.rows.length === 0) return res.status(404).json({ error: 'Volunteer not found' });
+    const musician = mRes.rows[0];
+
+    if (!musician.phone) {
+      return res.status(400).json({ error: `${musician.name} does not have a phone number on record` });
+    }
+
+    // Resolve position name & assignment status
+    let positionName = 'Team Member';
+    let resolvedPositionId = position_id || null;
+    let assignmentStatus = 'pending';
+
+    if (position_id) {
+      const pRes = await db.query('SELECT id, name FROM positions_template WHERE id = $1', [position_id]);
+      if (pRes.rows.length > 0) {
+        positionName = pRes.rows[0].name;
+      }
+      const aRes = await db.query(
+        'SELECT status FROM assignments WHERE service_id = $1 AND position_id = $2 AND musician_id = $3 LIMIT 1',
+        [id, position_id, musician_id]
+      );
+      if (aRes.rows.length > 0) {
+        assignmentStatus = aRes.rows[0].status;
+      }
+    } else {
+      const aRes = await db.query(
+        `SELECT a.position_id, a.status, p.name AS position_name
+         FROM assignments a
+         JOIN positions_template p ON p.id = a.position_id
+         WHERE a.service_id = $1 AND a.musician_id = $2
+         LIMIT 1`,
+        [id, musician_id]
+      );
+      if (aRes.rows.length > 0) {
+        resolvedPositionId = aRes.rows[0].position_id;
+        positionName = aRes.rows[0].position_name;
+        assignmentStatus = aRes.rows[0].status;
+      }
+    }
+
+    // Only send the "Finalised (no RSVP)" message if explicitly requested OR both the service AND this volunteer's slot are already confirmed.
+    // If the volunteer's slot is pending/promoted (e.g. newly assigned or swapped), always send the YES/NO RSVP invite!
+    const isFinalised =
+      mode === 'finalised' ||
+      (mode === 'auto' && service.status === 'confirmed' && assignmentStatus === 'confirmed');
+    let setlistSongs = [];
+    if (isFinalised && !custom_message) {
+      const planRes = await db.query(
+        `SELECT spi.*, sng.title AS song_title, sng.default_key AS song_key
+         FROM service_plan_items spi
+         LEFT JOIN songs sng ON sng.id = spi.song_id
+         WHERE spi.service_id = $1
+         ORDER BY spi.item_order ASC`,
+        [id]
+      );
+      setlistSongs = planRes.rows.map((r) => ({
+        title: r.song_title || r.title,
+        key: r.song_key,
+        duration_minutes: r.duration_minutes,
+        leader: r.leader,
+        presenter: r.presenter,
+      }));
+    }
+
+    const sendRes = await whatsappService.sendSingleVolunteerScheduleUpdate({
+      musician,
+      service,
+      positionName,
+      positionId: resolvedPositionId,
+      customMessage: custom_message,
+      isFinalised,
+      setlistSongs,
+      dbClient: db,
+    });
+
+    if (!sendRes.success) {
+      return res.status(502).json({
+        success: false,
+        error: sendRes.error || `Failed to send WhatsApp message to ${musician.name}`,
+      });
+    }
+
+    await db.query(
+      'INSERT INTO notifications_log (service_id, type, message, metadata) VALUES ($1, $2, $3, $4)',
+      [
+        id,
+        'whatsapp_single_notify',
+        `Sent direct WhatsApp notification to ${musician.name} (${positionName}) by ${req.user.name}.`,
+        JSON.stringify({
+          musicianId: musician.id,
+          musicianName: musician.name,
+          phone: musician.phone,
+          positionId: resolvedPositionId,
+          positionName,
+          sentBy: req.user.name,
+        }),
+      ]
+    );
+
+    res.json({
+      success: true,
+      musician: musician.name,
+      phone: musician.phone,
+      position: positionName,
+      message: `WhatsApp notification sent directly to ${musician.name}!`,
+    });
+  } catch (err) {
+    console.error('WhatsApp notify single member error:', err);
+    res.status(500).json({ error: 'Failed to dispatch individual WhatsApp notification' });
   }
 });
 

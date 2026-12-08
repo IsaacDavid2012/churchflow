@@ -1,0 +1,13 @@
+=== PHASE 7: LOAD TEST (10 / 50 / 200 CONCURRENT) ===
+GET /services (500 rows)     | c=10  | rps= 115.2 | ok=297 err=0 | p50=89.8ms p95=121.1ms p99=138.9ms
+GET /musicians (200 rows)    | c=10  | rps= 397.8 | ok=1004 err=0 | p50=25.0ms p95=30.2ms p99=32.8ms
+GET /feed                    | c=10  | rps=1383.2 | ok=3464 err=0 | p50=7.0ms p95=9.1ms p99=10.3ms
+GET /approvals               | c=10  | rps=1785.5 | ok=4469 err=0 | p50=5.4ms p95=7.0ms p99=8.5ms
+GET /services (500 rows)     | c=50  | rps= 133.5 | ok=376 err=0 | p50=352.7ms p95=489.2ms p99=610.6ms
+GET /musicians (200 rows)    | c=50  | rps= 422.5 | ok=1098 err=0 | p50=115.3ms p95=147.7ms p99=155.9ms
+GET /feed                    | c=50  | rps=1593.6 | ok=4014 err=0 | p50=29.4ms p95=37.9ms p99=96.5ms
+GET /approvals               | c=50  | rps=1877.5 | ok=4732 err=0 | p50=26.0ms p95=31.8ms p99=36.9ms
+GET /services (500 rows)     | c=200 | rps= 134.1 | ok=533 err=0 | p50=499.3ms p95=3777.3ms p99=3930.1ms
+GET /musicians (200 rows)    | c=200 | rps= 404.5 | ok=1187 err=0 | p50=487.3ms p95=518.9ms p99=532.6ms
+GET /feed                    | c=200 | rps=1706.7 | ok=4387 err=0 | p50=116.2ms p95=126.0ms p99=138.7ms
+GET /approvals               | c=200 | rps=1838.4 | ok=4706 err=0 | p50=108.7ms p95=117.4ms p99=125.2ms

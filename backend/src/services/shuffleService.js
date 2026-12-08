@@ -1,17 +1,51 @@
 const { v4: uuidv4 } = require('uuid');
 const whatsappService = require('./whatsappService');
+const { getBlackoutMusicianIdsForDate } = require('./blackoutService');
+const { withTransaction, acquireXactAdvisoryLock } = require('../db/tx');
 
 /**
  * Checks if a musician's tagged roles match a given position name.
- * Robust synonym matching for worship and sound team positions.
+ * Enforces exact role matching for distinct church positions (e.g. LIVE CAMERA STAGE vs LIVE CAMERA,
+ * PHOTOGRAPHER 1 vs PHOTOGRAPHER 2, BACKUP 1 vs BACKUP 2 vs BACKUP 3 vs Lead Vocals, LEAD GUITAR vs RHYTHM GUITAR).
  */
 function matchesRole(positionName, musicianRoles) {
   if (!musicianRoles || !Array.isArray(musicianRoles)) return false;
   const p = (positionName || '').toLowerCase().trim();
+  if (!p) return false;
+
+  // 1. Exact case-insensitive match always wins
+  if (musicianRoles.some((r) => (r || '').toLowerCase().trim() === p)) {
+    return true;
+  }
+
+  // Extract trailing or embedded number (e.g. "photographer 1", "backup 2", "camera 1")
+  const pNumMatch = p.match(/\b(\d+)\b/);
+  const pNum = pNumMatch ? pNumMatch[1] : null;
 
   return musicianRoles.some((role) => {
     const r = (role || '').toLowerCase().trim();
+    if (!r) return false;
     if (r === p) return true;
+
+    // If either position or role has a number (1, 2, 3), their numbers MUST match
+    const rNumMatch = r.match(/\b(\d+)\b/);
+    const rNum = rNumMatch ? rNumMatch[1] : null;
+    if (pNum !== rNum) return false;
+
+    // Distinct stage camera vs live camera must not cross-match
+    if (p.includes('stage') !== r.includes('stage')) return false;
+
+    // Distinct lead vs rhythm vs acoustic vs electric guitar must not cross-match
+    if (p.includes('lead guitar') || r.includes('lead guitar')) return p === r;
+    if (p.includes('rhythm guitar') || r.includes('rhythm guitar')) return p === r;
+
+    // Distinct lead vocals vs backup vocals must not cross-match
+    if (p.includes('lead vocal') || r.includes('lead vocal')) {
+      return p.includes('lead vocal') && r.includes('lead vocal');
+    }
+    if (p.includes('backup') || r.includes('backup')) {
+      return p.includes('backup') && r.includes('backup') && pNum === rNum;
+    }
 
     // Drums
     if (p.includes('drum') && r.includes('drum')) return true;
@@ -19,17 +53,11 @@ function matchesRole(positionName, musicianRoles) {
     // Bass
     if (p.includes('bass') && r.includes('bass')) return true;
 
-    // Guitar (Acoustic, Electric, Second Guitar, Backup Guitar)
-    if ((p.includes('guitar') || p === 'guitar') && (r.includes('guitar') || r.includes('acoustic') || r.includes('electric'))) return true;
+    // Generic Guitar (only when neither is specifically Lead/Rhythm)
+    if (p === 'guitar' && (r.includes('guitar') || r.includes('acoustic') || r.includes('electric'))) return true;
 
-    // Keyboard / Keys / Piano (Lead Keyboard, Second Keyboard, Piano)
+    // Keyboard / Keys / Piano
     if ((p.includes('key') || p.includes('piano')) && (r.includes('key') || r.includes('piano'))) return true;
-
-    // Vocals / Backup / Backing Vocalist
-    if (
-      (p.includes('vocal') || p.includes('backup') || p.includes('voice') || p.includes('singer')) &&
-      (r.includes('vocal') || r.includes('backup') || r.includes('voice') || r.includes('singer'))
-    ) return true;
 
     // Worship Leader
     if (p.includes('worship leader') && (r.includes('worship leader') || r.includes('worship lead'))) return true;
@@ -40,37 +68,16 @@ function matchesRole(positionName, musicianRoles) {
       (r.includes('sound') || r.includes('audio') || r.includes('foh') || r.includes('mixer'))
     ) return true;
 
-    // Camera / Video
+    // Slides / ProPresenter
     if (
-      (p.includes('camera') || p.includes('cam ') || p === 'cam' || p.includes('video')) &&
-      (r.includes('camera') || r.includes('cam') || r.includes('video'))
+      (p.includes('pp7') || p.includes('slide') || p.includes('propresenter')) &&
+      (r.includes('pp7') || r.includes('slide') || r.includes('propresenter'))
     ) return true;
 
-    // Slides / ProPresenter / Projection
-    if (
-      (p.includes('slide') || p.includes('propresenter') || p.includes('projection') || p.includes('visual') || p.includes('screen')) &&
-      (r.includes('slide') || r.includes('propresenter') || r.includes('projection') || r.includes('visual') || r.includes('screen') || r.includes('media'))
-    ) return true;
+    // Livestream / OBS
+    if ((p.includes('obs') || p.includes('stream')) && (r.includes('obs') || r.includes('stream'))) return true;
 
-    // Livestream / OBS / Broadcast
-    if (
-      (p.includes('stream') || p.includes('obs') || p.includes('broadcast')) &&
-      (r.includes('stream') || r.includes('obs') || r.includes('broadcast') || r.includes('media'))
-    ) return true;
-
-    // Lighting / Lights
-    if (
-      (p.includes('light') || p.includes('dmx')) &&
-      (r.includes('light') || r.includes('dmx'))
-    ) return true;
-
-    // Photography / Social Media
-    if (
-      (p.includes('photo') || p.includes('social')) &&
-      (r.includes('photo') || r.includes('social'))
-    ) return true;
-
-    return p.includes(r) || r.includes(p);
+    return false;
   });
 }
 
@@ -166,8 +173,10 @@ function getEligibleCandidatesForPosition(
  * @param {object} options - Shuffle options (e.g. { pool: 'auto', includeBackup: false })
  * @returns {Promise<object>} Result containing assignments and notification log
  */
-async function autoShuffleService(dbClient, serviceId, options = {}) {
-  const { pool = 'auto', includeBackup = false, preserveExisting = false } = options;
+async function autoShuffleService(outerDbClient, serviceId, options = {}) {
+  return withTransaction(outerDbClient, async (dbClient) => {
+    await acquireXactAdvisoryLock(dbClient, `shuffle:${serviceId}`);
+    const { pool = 'auto', includeBackup = false, preserveExisting = false } = options;
 
   // 1. Fetch service details
   const serviceRes = await dbClient.query(
@@ -226,8 +235,10 @@ async function autoShuffleService(dbClient, serviceId, options = {}) {
     }
   }
 
-  // 4. Compute fairness rankings fresh
+  // 4. Compute fairness rankings fresh and exclude musicians on blackout dates
   const fairnessRankings = await computeFairnessRankings(dbClient, service.service_date);
+  const blackoutIds = await getBlackoutMusicianIdsForDate(dbClient, service.service_date);
+  blackoutIds.forEach((bId) => declinedMusicianIds.add(bId));
 
   // Purge any legacy backup rows when running in single-lineup mode
   if (!includeBackup) {
@@ -243,7 +254,7 @@ async function autoShuffleService(dbClient, serviceId, options = {}) {
     );
     existingRes.rows.forEach((row) => {
       const mObj = fairnessRankings.find((m) => m.id === row.musician_id) || { id: row.musician_id, name: 'Assigned Member' };
-      preservedByPosId.set(row.position_id, { ...mObj, preservedStatus: row.status || 'confirmed' });
+      preservedByPosId.set(row.position_id, { ...mObj, preservedStatus: row.status || 'pending' });
     });
   }
 
@@ -387,8 +398,8 @@ async function autoShuffleService(dbClient, serviceId, options = {}) {
         musician_id: primaryCandidate.id,
         role_slot: 'primary',
         status: isPreserved
-          ? (primaryCandidate.preservedStatus || 'confirmed')
-          : (isWorshipLeaderPos && chosenWorshipLeaderId ? 'confirmed' : 'pending'),
+          ? (primaryCandidate.preservedStatus || 'pending')
+          : (isWorshipLeaderPos ? 'confirmed' : 'pending'),
       });
     } else {
       assignmentsToSave.push({
@@ -465,12 +476,13 @@ async function autoShuffleService(dbClient, serviceId, options = {}) {
     ]
   );
 
-  return {
-    success: true,
-    message: logMessage,
-    assignedCount,
-    lineup: lineupSummary,
-  };
+    return {
+      success: true,
+      message: logMessage,
+      assignedCount,
+      lineup: lineupSummary,
+    };
+  });
 }
 
 /**
@@ -640,6 +652,7 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
               service,
               positionName,
               declinedByName: musician.name,
+              dbClient,
             }).catch((err) => console.error('[WhatsApp Promotion Alert Error]:', err));
           }
         } catch (waErr) {
@@ -675,6 +688,7 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
                 service,
                 positionName,
                 declinedByName: musician.name,
+                dbClient,
               }).catch((err) => console.error('[WhatsApp Primary Alert Error]:', err));
             }
           } catch (waErr) {
@@ -761,16 +775,22 @@ async function manualOverrideSlot(dbClient, serviceId, positionId, roleSlot, mus
        WHERE service_id = $1 AND musician_id = $2 AND (position_id != $3 OR role_slot != $4)`,
       [serviceId, musicianId, positionId, roleSlot]
     );
+
+    // Clear any stale availability decision for this service so the newly assigned member starts as pending until they reply YES or NO
+    await dbClient.query(
+      `DELETE FROM availability WHERE service_id = $1 AND musician_id = $2`,
+      [serviceId, musicianId]
+    );
   }
 
   await dbClient.query(
     `
     INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status, notes, assigned_at)
-    VALUES ($1, $2, $3, $4, 'confirmed', $5, NOW())
+    VALUES ($1, $2, $3, $4, 'pending', $5, NOW())
     ON CONFLICT (service_id, position_id, role_slot)
     DO UPDATE SET 
       musician_id = EXCLUDED.musician_id,
-      status = 'confirmed',
+      status = 'pending',
       notes = EXCLUDED.notes,
       assigned_at = NOW()
   `,

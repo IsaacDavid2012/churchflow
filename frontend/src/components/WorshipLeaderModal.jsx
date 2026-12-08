@@ -29,7 +29,13 @@ export default function WorshipLeaderModal({
     setLoading(true);
     try {
       const data = await api.getMusicians({ active: 'true' });
-      setMusicians(data);
+      const eligibleLeaders = (Array.isArray(data) ? data : []).filter((m) =>
+        (Array.isArray(m.roles) ? m.roles : []).some((r) => {
+          const lower = String(r || '').toLowerCase();
+          return lower.includes('worship leader') || lower.includes('team lead');
+        })
+      );
+      setMusicians(eligibleLeaders);
     } catch (err) {
       setError('Failed to load team list');
     } finally {

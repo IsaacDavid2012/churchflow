@@ -1,0 +1,97 @@
+name: Build ChurchFlow iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+      - ios-build
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Select Xcode
+        run: |
+          if [ -d "/Applications/Xcode_15.4.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Install Mobile Dependencies
+        working-directory: mobile
+        run: |
+          npm install --legacy-peer-deps
+
+      - name: Generate iOS Native Project (Expo Prebuild)
+        working-directory: mobile
+        run: |
+          CI=1 npx expo prebuild --platform ios --no-install --clean
+          cat << 'EOF' > ios/ChurchFlow/ChurchFlow.entitlements
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+            <dict/>
+          </plist>
+          EOF
+
+      - name: Install CocoaPods
+        working-directory: mobile/ios
+        run: |
+          export NODE_BINARY=$(which node)
+          echo "export NODE_BINARY=$(which node)" > .xcode.env.local
+          pod install
+
+      - name: Build Unsigned iOS Release App
+        working-directory: mobile
+        run: |
+          export NODE_BINARY=$(which node)
+          xcodebuild \
+            -workspace ios/ChurchFlow.xcworkspace \
+            -scheme ChurchFlow \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO
+
+      - name: Package ChurchFlow.ipa
+        working-directory: mobile
+        run: |
+          mkdir -p Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/ChurchFlow.app Payload/
+          zip -qry ChurchFlow.ipa Payload
+          ls -lh ChurchFlow.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChurchFlow-ipa
+          path: mobile/ChurchFlow.ipa
+
+      - name: Publish IPA to GitHub Release (ios-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        working-directory: mobile
+        run: |
+          gh release delete ios-latest --yes --cleanup-tag || true
+          gh release create ios-latest ChurchFlow.ipa \
+            --title "ChurchFlow iOS IPA (Latest)" \
+            --notes "Unsigned ChurchFlow.ipa for iOS sideloading via AltServer / SideStore."

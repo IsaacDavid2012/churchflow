@@ -4,6 +4,31 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+
+async function secureGet(key) {
+  try {
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return AsyncStorage.getItem(key);
+  }
+}
+
+async function secureSet(key, val) {
+  try {
+    await SecureStore.setItemAsync(key, val);
+  } catch {
+    await AsyncStorage.setItem(key, val);
+  }
+}
+
+async function secureDelete(key) {
+  try {
+    await SecureStore.deleteItemAsync(key);
+  } catch {
+    await AsyncStorage.removeItem(key);
+  }
+}
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://serve.creativeclicks.art/api';
 
@@ -35,8 +60,8 @@ class ApiClient {
   async init() {
     try {
       const [token, refreshToken, userStr] = await Promise.all([
-        AsyncStorage.getItem('@churchflow_token'),
-        AsyncStorage.getItem('@churchflow_refresh_token'),
+        secureGet('churchflow_token'),
+        secureGet('churchflow_refresh_token'),
         AsyncStorage.getItem('@churchflow_user'),
       ]);
       this.token = token || null;
@@ -61,14 +86,14 @@ class ApiClient {
     this.refreshToken = refreshToken || null;
     try {
       if (token) {
-        await AsyncStorage.setItem('@churchflow_token', token);
+        await secureSet('churchflow_token', token);
       } else {
-        await AsyncStorage.removeItem('@churchflow_token');
+        await secureDelete('churchflow_token');
       }
       if (refreshToken) {
-        await AsyncStorage.setItem('@churchflow_refresh_token', refreshToken);
+        await secureSet('churchflow_refresh_token', refreshToken);
       } else {
-        await AsyncStorage.removeItem('@churchflow_refresh_token');
+        await secureDelete('churchflow_refresh_token');
       }
       if (user) {
         await AsyncStorage.setItem('@churchflow_user', JSON.stringify(user));
@@ -82,10 +107,10 @@ class ApiClient {
     this.token = null;
     this.refreshToken = null;
     try {
-      await AsyncStorage.multiRemove([
-        '@churchflow_token',
-        '@churchflow_refresh_token',
-        '@churchflow_user',
+      await Promise.all([
+        secureDelete('churchflow_token'),
+        secureDelete('churchflow_refresh_token'),
+        AsyncStorage.multiRemove(['@churchflow_token', '@churchflow_refresh_token', '@churchflow_user']),
       ]);
     } catch (e) {}
   }
@@ -303,7 +328,13 @@ class ApiClient {
     return this.request(`/services/${serviceId}/candidates/${positionId}`);
   }
 
-  // --- WhatsApp Automation Gateway ---
+  async removeServicePosition(serviceId, positionId) {
+    return this.request(`/services/${serviceId}/positions/${positionId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // --- WhatsApp Automation Gateway & Single-Member Notification ---
   async getWhatsAppStatus() {
     return this.request('/services/whatsapp/status');
   }
@@ -314,10 +345,37 @@ class ApiClient {
     });
   }
 
+  async sendWhatsAppNotifyMember(serviceId, payload) {
+    return this.request(`/services/${serviceId}/whatsapp-notify-member`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   async broadcastWhatsAppRunSheet(serviceId, groupId) {
     return this.request(`/services/${serviceId}/whatsapp-broadcast`, {
       method: 'POST',
       body: JSON.stringify({ group_id: groupId }),
+    });
+  }
+
+  // --- In-App WhatsApp Messenger Hub (Strictly Restricted to Admin user Isaac) ---
+  async getWhatsAppHubStatus() {
+    return this.request('/whatsapp/status');
+  }
+
+  async getWhatsAppConversations() {
+    return this.request('/whatsapp/conversations');
+  }
+
+  async getWhatsAppMessages(jid) {
+    return this.request(`/whatsapp/conversations/${encodeURIComponent(jid)}/messages`);
+  }
+
+  async sendWhatsAppDirectMessage(payload) {
+    return this.request('/whatsapp/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 
@@ -449,6 +507,68 @@ class ApiClient {
     return `${this.baseUrl}/songbook/songs/${id}/export/sbp`;
   }
 
+  getSongbookSetlistProUrl(id) {
+    return `${this.baseUrl}/songbook/setlists/${id}/export/propresenter`;
+  }
+
+  getSongbookSongProUrl(id) {
+    return `${this.baseUrl}/songbook/songs/${id}/export/propresenter`;
+  }
+
+  // --- Song History, YouTube, and ProPresenter Wi-Fi ---
+  async getSongHistory(id) {
+    return this.request(`/songbook/songs/${id}/history`);
+  }
+
+  async addSongHistory(id, data) {
+    return this.request(`/songbook/songs/${id}/history`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateSongYoutubeUrl(id, youtubeUrl) {
+    return this.request(`/songbook/songs/${id}/youtube-url`, {
+      method: 'PUT',
+      body: JSON.stringify({ youtubeUrl }),
+    });
+  }
+
+  async searchSongYoutube(id, query = '') {
+    const q = query ? `?query=${encodeURIComponent(query)}` : '';
+    return this.request(`/songbook/songs/${id}/youtube-search${q}`);
+  }
+
+  async getProPresenterConfig() {
+    return this.request('/songbook/propresenter/config');
+  }
+
+  async updateProPresenterConfig(data) {
+    return this.request('/songbook/propresenter/config', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async testProPresenterConnection(data) {
+    return this.request('/songbook/propresenter/test', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async pushSetlistToProPresenter(id, data = {}) {
+    return this.request(`/songbook/setlists/${id}/push-propresenter`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async discoverProPresenterDevices(params = {}) {
+    const q = params?.subnet ? `?subnet=${encodeURIComponent(params.subnet)}` : '';
+    return this.request(`/songbook/propresenter/discover${q}`);
+  }
+
   // --- Service Plan (Run Sheet) ---
   async getPlanItems(serviceId) {
     return this.request(`/services/${serviceId}/plan`);
@@ -476,11 +596,23 @@ class ApiClient {
     return this.getMusicians(params);
   }
 
+  async getMusician(id) {
+    return this.request(`/musicians/${id}`);
+  }
+
+  async getPerson(id) {
+    return this.getMusician(id);
+  }
+
   async createMusician(musicianData) {
     return this.request('/musicians', {
       method: 'POST',
       body: JSON.stringify(musicianData),
     });
+  }
+
+  async createPerson(personData) {
+    return this.createMusician(personData);
   }
 
   async updateMusician(id, musicianData) {
@@ -490,10 +622,18 @@ class ApiClient {
     });
   }
 
+  async updatePerson(id, personData) {
+    return this.updateMusician(id, personData);
+  }
+
   async deleteMusician(id) {
     return this.request(`/musicians/${id}`, {
       method: 'DELETE',
     });
+  }
+
+  async deletePerson(id) {
+    return this.deleteMusician(id);
   }
 
   // --- Positions Template ---
@@ -808,6 +948,114 @@ class ApiClient {
   async submitPublicResponse(token, musicianId, status, claimToken = null, pin = null) {
     return this.submitPublicAvailability(token, musicianId, status, claimToken, pin);
   }
+
+  // Admin Approvals Queue
+  async getApprovals(status = 'pending') {
+    return this.request(`/approvals?status=${encodeURIComponent(status)}`);
+  }
+
+  async approveAction(id, note = '') {
+    return this.request(`/approvals/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+  }
+
+  async rejectAction(id, note = '') {
+    return this.request(`/approvals/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    });
+  }
+
+  async approveAllActions(ids = []) {
+    return this.request('/approvals/approve-all', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+  }
+
+  async getAuditTrail(params = {}) {
+    return this.request(`/approvals/audit${buildQueryString(params)}`);
+  }
+
+  async undoAuditAction(logId) {
+    return this.request(`/approvals/audit/${logId}/undo`, { method: 'POST' });
+  }
+
+  async getBlackouts(musicianId) {
+    return this.request(`/musicians/${musicianId}/blackouts`);
+  }
+
+  async addBlackout(musicianId, data) {
+    return this.request(`/musicians/${musicianId}/blackouts`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async removeBlackout(musicianId, blackoutId) {
+    return this.request(`/musicians/${musicianId}/blackouts/${blackoutId}`, { method: 'DELETE' });
+  }
+
+  async getServiceSwaps(serviceId) {
+    return this.request(`/services/${serviceId}/swaps`);
+  }
+
+  async createSwapRequest(serviceId, data) {
+    return this.request(`/services/${serviceId}/swaps`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async respondToSwap(swapId, data) {
+    return this.request(`/services/swaps/${swapId}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getServiceRehearsal(serviceId) {
+    return this.request(`/services/${serviceId}/rehearsal`);
+  }
+
+  async saveServiceRehearsal(serviceId, data) {
+    return this.request(`/services/${serviceId}/rehearsal`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateRehearsalAttendance(serviceId, data) {
+    return this.request(`/services/${serviceId}/rehearsal/attendance`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getAnalyticsOverview() {
+    return this.request('/services/analytics/overview');
+  }
+
+  async createServiceFromTemplate(data) {
+    return this.request('/services/from-template', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getPracticeTracks(songId) {
+    return this.request(`/songbook/songs/${songId}/practice-tracks`);
+  }
+
+  async addPracticeTrack(songId, data) {
+    return this.request(`/songbook/songs/${songId}/practice-tracks`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
 }
 
 export const api = new ApiClient();
+export default api;

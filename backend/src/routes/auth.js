@@ -1,16 +1,81 @@
+const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { v4: uuidv4 } = require('uuid');
 const db = require('../config/db');
 const {
-  JWT_REFRESH_SECRET,
+  JWT_SECRET,
   generateAccessToken,
-  generateRefreshToken,
   authMiddleware,
   requireRole,
 } = require('../middleware/auth');
 const { ROLES } = require('../../../shared/roles');
+
+const BCRYPT_COST = 12;
+const REFRESH_COOKIE_NAME = 'servesync_refresh';
+const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Precomputed bcrypt(12) hash for constant-time dummy comparison on unknown username
+const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKcEeO7eW4P8rU1L4G/3B3h1T4wH7Q8K9J0eK';
+
+function hashRefreshToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+function getBcryptCost(hashStr) {
+  const m = String(hashStr || '').match(/^\$2[aby]\$(\d{2})\$/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function setRefreshCookie(res, rawRefreshToken, req) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  res.cookie(REFRESH_COOKIE_NAME, rawRefreshToken, {
+    httpOnly: true,
+    secure: Boolean(isHttps),
+    sameSite: 'strict',
+    path: '/api/auth',
+    maxAge: REFRESH_TTL_MS,
+  });
+}
+
+function clearRefreshCookie(res, req) {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    secure: Boolean(isHttps),
+    sameSite: 'strict',
+    path: '/api/auth',
+  });
+}
+
+async function issueSessionTokens(user, familyId = null) {
+  const token = generateAccessToken(user);
+  const rawRefresh = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashRefreshToken(rawRefresh);
+  const expiresAt = new Date(Date.now() + REFRESH_TTL_MS);
+  const resolvedFamily = familyId || uuidv4();
+  const id = uuidv4();
+
+  await db.query(
+    `INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, expires_at, revoked)
+     VALUES ($1, $2, $3, $4, $5, false)`,
+    [id, user.id, tokenHash, resolvedFamily, expiresAt]
+  );
+
+  return { token, refreshToken: rawRefresh, refreshId: id, familyId: resolvedFamily };
+}
+
+async function revokeUserSessions(userId) {
+  await db.query(
+    `UPDATE users SET token_version = COALESCE(token_version, 0) + 1, updated_at = NOW() WHERE id = $1`,
+    [userId]
+  );
+  await db.query(
+    `UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE user_id = $1 AND revoked = false`,
+    [userId]
+  );
+}
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
@@ -25,12 +90,6 @@ router.post('/login', async (req, res) => {
     const identifier = rawIdentifier.toLowerCase();
     const phoneDigits = rawIdentifier.replace(/\D/g, '');
 
-    // Support:
-    // 1. username
-    // 2. email
-    // 3. full name (e.g. "Daniel Raj")
-    // 4. first name (e.g. "Daniel")
-    // 5. phone number (digits matched against musicians table)
     const queryParams = [identifier];
     let phoneCondition = 'FALSE';
     if (phoneDigits.length >= 7) {
@@ -46,8 +105,8 @@ router.post('/login', async (req, res) => {
       queryParams.push(normDigits, coreDigits);
 
       phoneCondition = `u.id IN (
-        SELECT user_id FROM musicians 
-        WHERE user_id IS NOT NULL 
+        SELECT user_id FROM musicians
+        WHERE user_id IS NOT NULL
           AND (
             REGEXP_REPLACE(phone, '\\D', '', 'g') = $${p1}
             OR REGEXP_REPLACE(phone, '\\D', '', 'g') LIKE '%' || $${p2}
@@ -56,9 +115,9 @@ router.post('/login', async (req, res) => {
     }
 
     const result = await db.query(
-      `SELECT u.id, u.email, u.username, u.password_hash, u.role, u.name, u.status, u.force_password_reset 
+      `SELECT u.id, u.email, u.username, u.password_hash, u.role, u.name, u.status, u.force_password_reset, u.token_version
        FROM users u
-       WHERE LOWER(u.username) = $1 
+       WHERE LOWER(u.username) = $1
           OR (u.email IS NOT NULL AND LOWER(u.email) = $1)
           OR LOWER(u.name) = $1
           OR LOWER(u.name) LIKE $1 || ' %'
@@ -67,10 +126,11 @@ router.post('/login', async (req, res) => {
     );
 
     if (result.rows.length === 0) {
+      // Constant-time dummy compare to match wrong-password timing
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    // Try password against candidate user(s)
     let matchedUser = null;
     for (const candidate of result.rows) {
       if (candidate.password_hash) {
@@ -87,25 +147,20 @@ router.post('/login', async (req, res) => {
     }
 
     const user = matchedUser;
-
     if (user.status === 'disabled') {
       return res.status(403).json({ error: 'This account has been disabled. Please contact an administrator.' });
     }
 
-    const token = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
-
-    // Store or track refresh token if table exists
-    try {
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-      const tokenHash = await bcrypt.hash(refreshToken.slice(-16), 5);
-      await db.query(
-        `INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`,
-        [user.id, tokenHash, expiresAt]
-      );
-    } catch (e) {
-      // Non-fatal if refresh_tokens table not yet initialized in memory mock
+    // Rehash-on-login if existing password hash cost < BCRYPT_COST (12)
+    if (getBcryptCost(user.password_hash) < BCRYPT_COST) {
+      try {
+        const upgradedHash = await bcrypt.hash(password, BCRYPT_COST);
+        await db.query('UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2', [upgradedHash, user.id]);
+      } catch (_) {}
     }
+
+    const { token, refreshToken } = await issueSessionTokens(user);
+    setRefreshCookie(res, refreshToken, req);
 
     res.json({
       token,
@@ -126,37 +181,107 @@ router.post('/login', async (req, res) => {
   }
 });
 
-// POST /api/auth/refresh
+// POST /api/auth/refresh - Rotates 256-bit refresh token; revokes whole family on reuse
 router.post('/refresh', async (req, res) => {
-  const { refreshToken } = req.body;
-  if (!refreshToken) {
+  const rawRefresh = req.body?.refreshToken || req.cookies?.[REFRESH_COOKIE_NAME];
+  if (!rawRefresh || typeof rawRefresh !== 'string') {
     return res.status(400).json({ error: 'Refresh token is required' });
   }
 
   try {
-    const decoded = jwt.verify(refreshToken, JWT_REFRESH_SECRET);
-    if (decoded.tokenType !== 'refresh') {
-      return res.status(401).json({ error: 'Invalid refresh token' });
+    const tokenHash = hashRefreshToken(rawRefresh);
+    const tokRes = await db.query(
+      `SELECT id, user_id, family_id, expires_at, revoked, revoked_at
+       FROM refresh_tokens
+       WHERE token_hash = $1
+       LIMIT 1`,
+      [tokenHash]
+    );
+
+    if (tokRes.rows.length === 0) {
+      clearRefreshCookie(res, req);
+      return res.status(401).json({ error: 'Invalid or expired refresh token' });
+    }
+
+    const record = tokRes.rows[0];
+
+    // Reuse detection: if already revoked, revoke entire family & increment token_version
+    if (record.revoked || record.revoked_at) {
+      if (record.family_id) {
+        await db.query(
+          `UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE family_id = $1 AND revoked = false`,
+          [record.family_id]
+        );
+      }
+      await revokeUserSessions(record.user_id);
+      clearRefreshCookie(res, req);
+      return res.status(401).json({ error: 'Refresh token reuse detected; session family revoked' });
+    }
+
+    if (new Date(record.expires_at).getTime() <= Date.now()) {
+      await db.query(`UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE id = $1`, [record.id]);
+      clearRefreshCookie(res, req);
+      return res.status(401).json({ error: 'Invalid or expired refresh token' });
     }
 
     const userRes = await db.query(
-      'SELECT id, email, username, role, name, status FROM users WHERE id = $1',
-      [decoded.id]
+      'SELECT id, email, username, role, name, status, token_version FROM users WHERE id = $1 LIMIT 1',
+      [record.user_id]
     );
-
     if (userRes.rows.length === 0) {
+      clearRefreshCookie(res, req);
       return res.status(401).json({ error: 'User no longer exists' });
     }
 
     const user = userRes.rows[0];
     if (user.status === 'disabled') {
+      clearRefreshCookie(res, req);
       return res.status(403).json({ error: 'Account disabled' });
     }
 
-    const newAccessToken = generateAccessToken(user);
-    res.json({ token: newAccessToken });
+    // Rotate refresh token
+    const nextSession = await issueSessionTokens(user, record.family_id || uuidv4());
+    await db.query(
+      `UPDATE refresh_tokens SET revoked = true, revoked_at = NOW(), replaced_by = $1 WHERE id = $2`,
+      [nextSession.refreshId, record.id]
+    );
+
+    setRefreshCookie(res, nextSession.refreshToken, req);
+    res.json({
+      token: nextSession.token,
+      refreshToken: nextSession.refreshToken,
+    });
   } catch (err) {
+    console.error('Refresh error:', err);
     return res.status(401).json({ error: 'Invalid or expired refresh token' });
+  }
+});
+
+// POST /api/auth/logout - Revokes current refresh token and clears cookie
+router.post('/logout', async (req, res) => {
+  const rawRefresh = req.body?.refreshToken || req.cookies?.[REFRESH_COOKIE_NAME];
+  if (rawRefresh && typeof rawRefresh === 'string') {
+    try {
+      const tokenHash = hashRefreshToken(rawRefresh);
+      await db.query(
+        `UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE token_hash = $1`,
+        [tokenHash]
+      );
+    } catch (_) {}
+  }
+  clearRefreshCookie(res, req);
+  res.json({ success: true, message: 'Logged out' });
+});
+
+// POST /api/auth/logout-all - Revokes all sessions & increments token_version
+router.post('/logout-all', authMiddleware, async (req, res) => {
+  try {
+    await revokeUserSessions(req.user.id);
+    clearRefreshCookie(res, req);
+    res.json({ success: true, message: 'All sessions revoked' });
+  } catch (err) {
+    console.error('Logout-all error:', err);
+    res.status(500).json({ error: 'Failed to revoke sessions' });
   }
 });
 
@@ -186,19 +311,22 @@ router.post('/register', async (req, res) => {
   }
 
   try {
-    // Check if any users exist in DB (bootstrap mode)
     const userCountRes = await db.query('SELECT COUNT(*) FROM users');
     const totalUsers = parseInt(userCountRes.rows[0].count, 10);
 
-    // If users already exist, require admin or pastor auth
     if (totalUsers > 0) {
       const authHeader = req.headers.authorization;
       if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({ error: 'Unauthorized: Admin authentication required to register new users' });
       }
       try {
-        const decoded = jwt.verify(authHeader.split(' ')[1], process.env.JWT_SECRET || 'servesync_jwt_super_secret_key_2026');
-        if (decoded.role !== ROLES.ADMIN && decoded.role !== ROLES.PASTOR) {
+        const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET, { algorithms: ['HS256'] });
+        const callerRes = await db.query('SELECT role, status, token_version FROM users WHERE id = $1', [decoded.id]);
+        if (callerRes.rows.length === 0 || callerRes.rows[0].status === 'disabled') {
+          return res.status(401).json({ error: 'Unauthorized: Invalid caller account' });
+        }
+        const callerRole = callerRes.rows[0].role;
+        if (callerRole !== ROLES.ADMIN && callerRole !== ROLES.PASTOR) {
           return res.status(403).json({ error: 'Forbidden: Only Admin or Pastor can create users' });
         }
       } catch (err) {
@@ -206,7 +334,6 @@ router.post('/register', async (req, res) => {
       }
     }
 
-    // Check for duplicate username or email
     const duplicateCheck = await db.query(
       'SELECT id FROM users WHERE LOWER(username) = LOWER($1) OR (email IS NOT NULL AND LOWER(email) = LOWER($2))',
       [username.trim(), (email || '').trim()]
@@ -216,19 +343,19 @@ router.post('/register', async (req, res) => {
       return res.status(409).json({ error: 'A user with that username or email already exists' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
     const assignedRole = totalUsers === 0 ? ROLES.ADMIN : role;
 
     const insertRes = await db.query(
-      `INSERT INTO users (username, email, password_hash, name, role, status)
-       VALUES ($1, $2, $3, $4, $5, 'active')
-       RETURNING id, username, email, name, role, status, created_at`,
+      `INSERT INTO users (username, email, password_hash, name, role, status, token_version)
+       VALUES ($1, $2, $3, $4, $5, 'active', 0)
+       RETURNING id, username, email, name, role, status, token_version, created_at`,
       [username.trim(), email ? email.trim() : null, passwordHash, name.trim(), assignedRole]
     );
 
     const newUser = insertRes.rows[0];
-    const token = generateAccessToken(newUser);
-    const refreshToken = generateRefreshToken(newUser);
+    const { token, refreshToken } = await issueSessionTokens(newUser);
+    setRefreshCookie(res, refreshToken, req);
 
     res.status(201).json({
       message: 'User created successfully',
@@ -262,11 +389,12 @@ router.post('/change-password', authMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'Current password is incorrect' });
     }
 
-    const newHash = await bcrypt.hash(newPassword, 10);
+    const newHash = await bcrypt.hash(newPassword, BCRYPT_COST);
     await db.query('UPDATE users SET password_hash = $1, force_password_reset = false, updated_at = NOW() WHERE id = $2', [
       newHash,
       req.user.id,
     ]);
+    await revokeUserSessions(req.user.id);
 
     res.json({ success: true, message: 'Password updated successfully' });
   } catch (err) {
@@ -306,10 +434,10 @@ router.post('/users', authMiddleware, requireRole(ROLES.ADMIN), async (req, res)
       return res.status(409).json({ error: 'A user with that username or email already exists' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
     const insertRes = await db.query(
-      `INSERT INTO users (username, email, password_hash, name, role, status)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO users (username, email, password_hash, name, role, status, token_version)
+       VALUES ($1, $2, $3, $4, $5, $6, 0)
        RETURNING id, username, email, name, role, status, created_at`,
       [username.trim(), email ? email.trim() : null, passwordHash, name.trim(), role, status]
     );
@@ -327,14 +455,20 @@ router.put('/users/:id', authMiddleware, requireRole(ROLES.ADMIN), async (req, r
   const { role, status, name, email, username, password } = req.body;
 
   try {
+    const existingRes = await db.query('SELECT role, status FROM users WHERE id = $1', [id]);
+    if (existingRes.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    const prev = existingRes.rows[0];
+
     let passwordHash = null;
     if (password && password.trim().length > 0) {
-      passwordHash = await bcrypt.hash(password.trim(), 10);
+      passwordHash = await bcrypt.hash(password.trim(), BCRYPT_COST);
     }
 
     const result = await db.query(
-      `UPDATE users 
-       SET 
+      `UPDATE users
+       SET
          role = COALESCE($1, role),
          status = COALESCE($2, status),
          name = COALESCE($3, name),
@@ -347,8 +481,10 @@ router.put('/users/:id', authMiddleware, requireRole(ROLES.ADMIN), async (req, r
       [role, status, name, email, username, passwordHash, id]
     );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
+    const roleChanged = role && role !== prev.role;
+    const disabled = status === 'disabled';
+    if (roleChanged || disabled || passwordHash) {
+      await revokeUserSessions(id);
     }
 
     res.json({ success: true, user: result.rows[0] });
@@ -368,13 +504,14 @@ router.post('/users/:id/reset-password', authMiddleware, requireRole(ROLES.ADMIN
   }
 
   try {
-    const newHash = await bcrypt.hash(newPassword, 10);
+    const newHash = await bcrypt.hash(newPassword, BCRYPT_COST);
     const result = await db.query(
       'UPDATE users SET password_hash = $1, force_password_reset = false, updated_at = NOW() WHERE id = $2 RETURNING id, username, name',
       [newHash, id]
     );
 
     if (result.rows.length === 0) return res.status(404).json({ error: 'User not found' });
+    await revokeUserSessions(id);
     res.json({ success: true, message: `Password reset successfully for ${result.rows[0].name}` });
   } catch (err) {
     console.error('Reset password error:', err);

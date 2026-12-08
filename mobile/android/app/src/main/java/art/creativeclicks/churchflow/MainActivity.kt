@@ -1,5 +1,7 @@
 package art.creativeclicks.churchflow
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 
@@ -16,7 +18,33 @@ class MainActivity : ReactActivity() {
     // coloring the background, status bar, and navigation bar.
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
+    normalizeShareIntent(intent)
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    normalizeShareIntent(intent)
+    setIntent(intent)
+    super.onNewIntent(intent)
+  }
+
+  private fun normalizeShareIntent(intent: Intent?) {
+    if (intent == null) return
+    if (Intent.ACTION_SEND == intent.action && intent.data == null) {
+      var streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+      } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+      }
+      if (streamUri == null && intent.clipData != null && intent.clipData!!.itemCount > 0) {
+        streamUri = intent.clipData!!.getItemAt(0).uri
+      }
+      if (streamUri != null) {
+        intent.action = Intent.ACTION_VIEW
+        intent.data = streamUri
+      }
+    }
   }
 
   /**

@@ -113,7 +113,8 @@ export function formatSetlistForWhatsApp(setlist) {
   if (!setlist) return '';
   const songs = setlist.songs || [];
   const songLines = songs.map((s, idx) => {
-    const key = s.key ? ` [Key ${s.key}]` : '';
+    const effKey = (setlist.songKeyOverrides && setlist.songKeyOverrides[s.id]) || s.targetKey || s.key;
+    const key = effKey ? ` [Key ${effKey}]` : '';
     const tempo = s.tempo ? ` (${s.tempo} BPM)` : '';
     const artist = s.artist ? ` - ${s.artist}` : '';
     return `${idx + 1}. *${s.title}*${artist}${key}${tempo}`;

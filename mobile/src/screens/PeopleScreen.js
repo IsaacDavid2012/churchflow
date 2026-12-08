@@ -211,6 +211,48 @@ export default function PeopleScreen({ user, isDark = false }) {
     }
   };
 
+  const handleRemoveMember = (person) => {
+    if (!person || !person.id) {
+      Alert.alert('Error', 'Invalid member selected for removal.');
+      return;
+    }
+
+    if (!isAdmin) {
+      Alert.alert('Permission Denied', 'Only Admins can remove members.');
+      return;
+    }
+
+    Alert.alert(
+      'Remove Member',
+      `Are you sure you want to remove "${person.name}" from the church directory? This action can only be done by an Admin.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              if (typeof api.deletePerson === 'function') {
+                await api.deletePerson(person.id);
+              } else if (typeof api.deleteMusician === 'function') {
+                await api.deleteMusician(person.id);
+              } else if (typeof api.request === 'function') {
+                await api.request(`/musicians/${person.id}`, { method: 'DELETE' });
+              }
+              if (isModalOpen) {
+                setIsModalOpen(false);
+              }
+              Alert.alert('Member Removed', `"${person.name}" was removed from the church directory.`);
+              fetchPeople();
+            } catch (err) {
+              Alert.alert('Error', err.response?.data?.error || err.message || 'Could not remove member');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const colors = {
     bg: isDark ? '#020617' : '#ffffff',
     card: isDark ? '#0f172a' : '#ffffff',
@@ -297,15 +339,27 @@ export default function PeopleScreen({ user, isDark = false }) {
                   );
                 })()}
               </View>
-              {!isMember && (
-                <TouchableOpacity
-                  onPress={() => handleOpenEditModal(item)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.badgeBg }}
-                >
-                  <Ionicons name="create-outline" size={14} color={colors.primary} />
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>Edit Roles</Text>
-                </TouchableOpacity>
-              )}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {!isMember && (
+                  <TouchableOpacity
+                    onPress={() => handleOpenEditModal(item)}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.badgeBg }}
+                  >
+                    <Ionicons name="create-outline" size={14} color={colors.primary} />
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>Edit Roles</Text>
+                  </TouchableOpacity>
+                )}
+                {isAdmin && (
+                  <TouchableOpacity
+                    onPress={() => handleRemoveMember(item)}
+                    style={styles.removeMemberBtn}
+                    accessibilityLabel={`Remove ${item.name}`}
+                  >
+                    <Ionicons name="trash-outline" size={13} color="#ef4444" />
+                    <Text style={styles.removeMemberBtnText}>Remove</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
             <View style={[styles.roleTagsRow, { flexWrap: 'wrap' }]}>
               {memberRoles.length > 0 ? (
@@ -724,6 +778,16 @@ export default function PeopleScreen({ user, isDark = false }) {
             </ScrollView>
 
             <View style={styles.modalActionRow}>
+              {editingPerson && isAdmin && (
+                <TouchableOpacity
+                  style={[styles.deleteModalBtn, { borderColor: '#fca5a5', backgroundColor: '#fff1f2' }]}
+                  onPress={() => handleRemoveMember(editingPerson)}
+                  disabled={saving}
+                >
+                  <Ionicons name="trash-outline" size={15} color="#ef4444" />
+                  <Text style={[styles.deleteModalBtnText, { color: '#ef4444' }]}>Remove</Text>
+                </TouchableOpacity>
+              )}
               <TouchableOpacity
                 style={[styles.cancelBtn, { borderColor: colors.border }]}
                 onPress={() => setIsModalOpen(false)}
@@ -1062,6 +1126,36 @@ const styles = StyleSheet.create({
   },
   inviteBtnText: {
     color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  removeMemberBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fecaca',
+  },
+  removeMemberBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#ef4444',
+  },
+  deleteModalBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginRight: 'auto',
+  },
+  deleteModalBtnText: {
     fontSize: 12,
     fontWeight: '700',
   },

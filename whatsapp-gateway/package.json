@@ -1,0 +1,16 @@
+{
+  "name": "jarvis-v2-whatsapp",
+  "version": "2.0.0",
+  "description": "Thin WhatsApp adapter for JARVIS v2",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "qrcode": "^1.5.4",
+    "qrcode-terminal": "^0.12.0",
+    "sqlite3": "^6.0.1",
+    "whatsapp-web.js": "^1.26.0"
+  }
+}

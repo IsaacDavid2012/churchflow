@@ -1,0 +1,135 @@
+const http = require('http');
+const { test, describe, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert');
+const { newDb } = require('pg-mem');
+const fs = require('fs');
+const path = require('path');
+const { v4: uuidv4 } = require('uuid');
+
+const db = require('../src/config/db');
+const app = require('../src/server');
+const { generateAccessToken } = require('../src/middleware/auth');
+const blackoutService = require('../src/services/blackoutService');
+const swapService = require('../src/services/swapService');
+
+describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
+  let memPool;
+  let server;
+  let baseUrl;
+  const tokens = {};
+  let m1Id;
+  let m2Id;
+  let svcId;
+  let posId;
+
+  before(async () => {
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  after(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(async () => {
+    const memDb = newDb();
+    memDb.public.registerFunction({
+      name: 'gen_random_uuid',
+      impure: true,
+      implementation: () => uuidv4(),
+    });
+    const schemaSql = fs.readFileSync(path.join(__dirname, '../src/db/schema.sql'), 'utf8');
+    memDb.public.none(
+      schemaSql
+        .replace(/CREATE EXTENSION IF NOT EXISTS "pgcrypto";/gi, '')
+        .replace(/CREATE EXTENSION IF NOT EXISTS pgcrypto;/gi, '')
+    );
+    const adapter = memDb.adapters.createPg();
+    memPool = new adapter.Pool();
+    db.query = (text, params) => memPool.query(text, params);
+    db.getClient = () => memPool.connect();
+
+    for (const r of ['admin', 'leader', 'member']) {
+      const u = (
+        await memPool.query(
+          `INSERT INTO users (username, password_hash, name, role, status, token_version)
+           VALUES ($1, 'hash', $2, $3, 'active', 0) RETURNING *`,
+          [`pii_${r}`, `PII ${r}`, r]
+        )
+      ).rows[0];
+      tokens[r] = generateAccessToken(u);
+      if (r === 'member') {
+        m1Id = (
+          await memPool.query(
+            `INSERT INTO musicians (name, user_id, phone, email, address, birthday, notes, roles, active)
+             VALUES ('Own Member', $1, '+60121111111', 'own@test.local', '123 Own St', '1995-01-01', 'Own note', ARRAY['Drums'], true) RETURNING id`,
+            [u.id]
+          )
+        ).rows[0].id;
+      }
+    }
+
+    m2Id = (
+      await memPool.query(
+        `INSERT INTO musicians (name, phone, email, address, birthday, notes, roles, active)
+         VALUES ('Other Member', '+60129999999', 'other@test.local', '999 Secret Rd', '1990-05-05', 'Private pastoral note', ARRAY['Drums'], true) RETURNING id`
+      )
+    ).rows[0].id;
+
+    posId = (await memPool.query("INSERT INTO positions_template (name, sort_order) VALUES ('Drums', 1) RETURNING id")).rows[0].id;
+    svcId = (await memPool.query("INSERT INTO services (service_date, token, status) VALUES ('2027-06-15', 'tok-f08-1', 'rostered') RETURNING id")).rows[0].id;
+  });
+
+  async function req(p, role) {
+    const res = await fetch(`${baseUrl}${p}`, {
+      headers: { Authorization: `Bearer ${tokens[role]}` },
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
+  test('F-08: Swap request is rejected when target teammate has a blackout date', async () => {
+    await blackoutService.addBlackout(memPool, { musicianId: m2Id, startDate: '2027-06-15', reason: 'Travel' });
+
+    await assert.rejects(
+      () =>
+        swapService.createSwapRequest(memPool, {
+          serviceId: svcId,
+          positionId: posId,
+          requesterMusicianId: m1Id,
+          targetMusicianId: m2Id,
+        }),
+      /active blackout date/
+    );
+  });
+
+  test('F-10: Member sees zero PII of others (only own record); Leader sees phone/email only; Admin sees all', async () => {
+    // 1. Member view
+    const memRes = await req('/api/musicians', 'member');
+    assert.strictEqual(memRes.status, 200);
+    const otherAsMember = memRes.body.find((m) => m.id === m2Id);
+    const ownAsMember = memRes.body.find((m) => m.id === m1Id);
+
+    assert.strictEqual(otherAsMember.phone, undefined);
+    assert.strictEqual(otherAsMember.email, undefined);
+    assert.strictEqual(otherAsMember.address, undefined);
+    assert.strictEqual(otherAsMember.birthday, undefined);
+    assert.strictEqual(otherAsMember.notes, undefined);
+    assert.strictEqual(ownAsMember.phone, '+60121111111');
+
+    // 2. Leader view (phone + email, NO address/birthday/notes)
+    const leaderRes = await req('/api/musicians', 'leader');
+    const otherAsLeader = leaderRes.body.find((m) => m.id === m2Id);
+    assert.strictEqual(otherAsLeader.phone, '+60129999999');
+    assert.strictEqual(otherAsLeader.email, 'other@test.local');
+    assert.strictEqual(otherAsLeader.address, undefined);
+    assert.strictEqual(otherAsLeader.birthday, undefined);
+    assert.strictEqual(otherAsLeader.notes, undefined);
+
+    // 3. Admin view (full PII)
+    const adminRes = await req('/api/musicians', 'admin');
+    const otherAsAdmin = adminRes.body.find((m) => m.id === m2Id);
+    assert.strictEqual(otherAsAdmin.address, '999 Secret Rd');
+    assert.strictEqual(otherAsAdmin.notes, 'Private pastoral note');
+  });
+});

@@ -2,30 +2,194 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+    background-color: #fafafa;
+    color: #09090b;
+  }
   body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: none;
+    background-color: #fafafa;
+    color: #09090b;
+    letter-spacing: -0.01em;
   }
 }
 
-/* Custom scrollbars */
+/* Minimalist Web Workspace Overrides — neutralize legacy warm-cream/gold borders into crisp zinc hairlines */
+.bg-\[\#fbf8f3\] {
+  background-color: #fafafa !important;
+}
+.bg-\[\#f5ede1\] {
+  background-color: #f4f4f5 !important;
+}
+.border-\[\#eadbc4\],
+.border-\[\#eadbc4\]\/70,
+.border-\[\#eadbc4\]\/80 {
+  border-color: #e4e4e7 !important;
+}
+.text-\[\#9e7343\] {
+  color: #18181b !important;
+}
+.bg-\[\#c59c6c\] {
+  background-color: #18181b !important;
+}
+.hover\:bg-\[\#b08756\]:hover {
+  background-color: #27272a !important;
+}
+
+/* Touch and Form Polish */
+button, a, input, select, textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea {
+  font-size: 16px;
+}
+
+@media (min-width: 640px) {
+  input, textarea {
+    font-size: 14px;
+  }
+}
+
+/* Minimalist scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 4px;
-}
-.dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #d4d4d8;
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #a1a1aa;
 }
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+
+/* ========================================================
+   PLATFORM DESIGN SEPARATION: WEB vs ANDROID vs IPHONE
+   ======================================================== */
+
+/* --- 1. iPhone (iOS Human Interface Guidelines) --- */
+[data-platform="ios"] {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif !important;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+[data-platform="ios"] .ios-frosted-nav {
+  background-color: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: blur(25px) saturate(190%);
+  backdrop-filter: blur(25px) saturate(190%);
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.12);
+}
+
+.dark [data-platform="ios"] .ios-frosted-nav,
+[data-platform="ios"].dark .ios-frosted-nav {
+  background-color: rgba(14, 16, 22, 0.82);
+  -webkit-backdrop-filter: blur(25px) saturate(190%);
+  backdrop-filter: blur(25px) saturate(190%);
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.1);
+}
+
+[data-platform="ios"] .ios-frosted-tabbar {
+  background-color: rgba(255, 255, 255, 0.84);
+  -webkit-backdrop-filter: blur(25px) saturate(190%);
+  backdrop-filter: blur(25px) saturate(190%);
+  border-top: 0.5px solid rgba(0, 0, 0, 0.12);
+}
+
+.dark [data-platform="ios"] .ios-frosted-tabbar,
+[data-platform="ios"].dark .ios-frosted-tabbar {
+  background-color: rgba(12, 14, 20, 0.86);
+  -webkit-backdrop-filter: blur(25px) saturate(190%);
+  backdrop-filter: blur(25px) saturate(190%);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.1);
+}
+
+[data-platform="ios"] .ios-inset-group {
+  border-radius: 18px;
+  border: 0.5px solid rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.dark [data-platform="ios"] .ios-inset-group,
+[data-platform="ios"].dark .ios-inset-group {
+  border: 0.5px solid rgba(255, 255, 255, 0.1);
+}
+
+[data-platform="ios"] .ios-segmented-control {
+  background-color: rgba(118, 118, 128, 0.14);
+  border-radius: 10px;
+  padding: 2.5px;
+}
+
+.dark [data-platform="ios"] .ios-segmented-control,
+[data-platform="ios"].dark .ios-segmented-control {
+  background-color: rgba(118, 118, 128, 0.26);
+}
+
+[data-platform="ios"] .ios-tap-active:active {
+  transform: scale(0.96);
+  transition: transform 120ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Hide web scrollbars on iPhone for native feel */
+[data-platform="ios"] ::-webkit-scrollbar {
+  display: none;
+}
+[data-platform="ios"] {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* --- 2. Android (Material 3 Minimalist) --- */
+[data-platform="android"] {
+  font-family: 'Roboto', 'Inter', system-ui, -apple-system, sans-serif !important;
+}
+
+[data-platform="android"] .android-nav-bar {
+  background-color: #ffffff;
+  border-top: 1px solid #e4e4e7;
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.04);
+}
+
+.dark [data-platform="android"] .android-nav-bar,
+[data-platform="android"].dark .android-nav-bar {
+  background-color: #11141c;
+  border-top: 1px solid #27272a;
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.4);
+}
+
+[data-platform="android"] .android-pill-active {
+  background-color: #18181b;
+  color: #ffffff;
+  border-radius: 9999px;
+  padding: 4px 16px;
+}
+
+.dark [data-platform="android"] .android-pill-active,
+[data-platform="android"].dark .android-pill-active {
+  background-color: #f4f4f5;
+  color: #09090b;
+}
+
+/* --- 3. Web Architecture (Desktop Workspace) --- */
+[data-platform="web"] {
+  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif !important;
 }

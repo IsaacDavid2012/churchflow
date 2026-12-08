@@ -13,7 +13,6 @@ import {
   ScrollView,
   Linking,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
 import { registerForPushNotificationsAsync } from '../services/fcm';
 
@@ -27,7 +26,7 @@ export default function LoginScreen({ onLoginSuccess, isDark = false }) {
     const p = customPass !== undefined ? customPass : password;
 
     if (!u.trim() || !p.trim()) {
-      Alert.alert('Sign In', 'Please enter your username and password.');
+      Alert.alert('Sign in', 'Enter your username and password.');
       return;
     }
 
@@ -37,18 +36,20 @@ export default function LoginScreen({ onLoginSuccess, isDark = false }) {
       registerForPushNotificationsAsync();
       onLoginSuccess(data.user);
     } catch (err) {
-      Alert.alert('Sign In Failed', err.message || 'Invalid username or password. Please verify credentials.');
+      Alert.alert('Sign in failed', err.message || 'Check your username and password.');
     } finally {
       setLoading(false);
     }
   };
 
-  const bg = isDark ? '#020617' : '#ffffff';
-  const cardBg = isDark ? '#0f172a' : '#ffffff';
-  const border = isDark ? '#1e293b' : '#eadbc4';
-  const textPrimary = isDark ? '#ffffff' : '#0f172a';
+  const bg = isDark ? '#090d16' : '#f8fafc';
+  const cardBg = isDark ? '#111827' : '#ffffff';
+  const border = isDark ? '#1e293b' : '#e2e8f0';
+  const textPrimary = isDark ? '#f8fafc' : '#0f172a';
   const textSecondary = isDark ? '#94a3b8' : '#64748b';
-  const inputBg = isDark ? '#1e293b' : '#fbf8f3';
+  const inputBg = isDark ? '#0f172a' : '#ffffff';
+  const ctaBg = isDark ? '#f8fafc' : '#0f172a';
+  const ctaText = isDark ? '#0f172a' : '#ffffff';
 
   return (
     <KeyboardAvoidingView
@@ -57,11 +58,8 @@ export default function LoginScreen({ onLoginSuccess, isDark = false }) {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={[styles.card, { backgroundColor: cardBg, borderColor: border }]}>
-          <View style={styles.topAccentBar} />
-
-          {/* Logo & Header */}
           <View style={styles.header}>
-            <View style={[styles.logoContainer, { backgroundColor: '#ffffff', borderColor: '#eadbc4', borderWidth: 1 }]}>
+            <View style={[styles.logoContainer, { backgroundColor: '#ffffff', borderColor: border }]}>
               <Image
                 source={require('../../assets/jmrlogo.png')}
                 style={styles.logoImage}
@@ -70,23 +68,22 @@ export default function LoginScreen({ onLoginSuccess, isDark = false }) {
             </View>
             <Text style={[styles.title, { color: textPrimary }]}>ChurchFlow</Text>
             <Text style={[styles.subtitle, { color: textSecondary }]}>
-              Worship Team Rostering & Service Planning
+              Jesus My Rock Church
             </Text>
           </View>
 
-          {/* Form */}
           <View style={styles.form}>
-            <Text style={[styles.label, { color: textPrimary }]}>USERNAME OR FIRST NAME</Text>
+            <Text style={[styles.label, { color: textSecondary }]}>Username or first name</Text>
             <TextInput
               style={[styles.input, { backgroundColor: inputBg, borderColor: border, color: textPrimary }]}
-              placeholder="e.g. danielraj or Daniel"
+              placeholder="e.g. danielraj"
               placeholderTextColor="#94a3b8"
               value={username}
               onChangeText={setUsername}
               autoCapitalize="none"
             />
 
-            <Text style={[styles.label, { color: textPrimary, marginTop: 14 }]}>PASSWORD</Text>
+            <Text style={[styles.label, { color: textSecondary, marginTop: 14 }]}>Password</Text>
             <TextInput
               style={[styles.input, { backgroundColor: inputBg, borderColor: border, color: textPrimary }]}
               placeholder="••••••••"
@@ -97,15 +94,15 @@ export default function LoginScreen({ onLoginSuccess, isDark = false }) {
             />
 
             <TouchableOpacity
-              style={[styles.button, loading && styles.buttonDisabled]}
+              style={[styles.button, { backgroundColor: ctaBg }, loading && styles.buttonDisabled]}
               onPress={() => handleLogin()}
               disabled={loading}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
               {loading ? (
-                <ActivityIndicator color="#ffffff" />
+                <ActivityIndicator color={ctaText} />
               ) : (
-                <Text style={styles.buttonText}>Sign In to Dashboard</Text>
+                <Text style={[styles.buttonText, { color: ctaText }]}>Sign in</Text>
               )}
             </TouchableOpacity>
           </View>
@@ -113,7 +110,7 @@ export default function LoginScreen({ onLoginSuccess, isDark = false }) {
 
         <TouchableOpacity onPress={() => Linking.openURL('https://creativeclicks.art')}>
           <Text style={[styles.footerText, { color: textSecondary }]}>
-            Built by <Text style={{ color: '#c59c6c', fontWeight: '700' }}>Creative Clicks Studios</Text>
+            Creative Clicks Studios
           </Text>
         </TouchableOpacity>
       </ScrollView>
@@ -131,132 +128,71 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   card: {
-    borderRadius: 24,
+    borderRadius: 14,
     padding: 24,
     borderWidth: 1,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#c59c6c',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.12,
-        shadowRadius: 12,
-      },
-      android: {
-        elevation: 4,
-      },
-    }),
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  topAccentBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 4,
-    backgroundColor: '#c59c6c',
   },
   header: {
-    alignItems: 'center',
-    marginTop: 10,
+    alignItems: 'flex-start',
     marginBottom: 20,
   },
   logoContainer: {
-    width: 72,
-    height: 72,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
-    padding: 6,
+    marginBottom: 12,
+    padding: 4,
   },
   logoImage: {
     width: '100%',
     height: '100%',
   },
   title: {
-    fontSize: 24,
-    fontWeight: '900',
-    letterSpacing: -0.5,
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   subtitle: {
-    fontSize: 12,
-    marginTop: 4,
+    fontSize: 13,
+    marginTop: 2,
     fontWeight: '500',
   },
-  churchBadge: {
-    marginTop: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    backgroundColor: '#fbf8f3',
-    borderColor: '#eadbc4',
-    borderWidth: 1,
-    borderRadius: 20,
-  },
-  churchBadgeText: {
-    fontSize: 11,
-    color: '#c59c6c',
-    fontWeight: '700',
-  },
   form: {
-    marginTop: 10,
+    marginTop: 4,
   },
   label: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
     marginBottom: 6,
-    letterSpacing: 0.5,
   },
   input: {
-    height: 46,
+    height: 44,
     borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
+    borderRadius: 8,
+    paddingHorizontal: 12,
     fontSize: 14,
   },
   button: {
-    backgroundColor: '#c59c6c',
-    height: 48,
-    borderRadius: 12,
+    height: 46,
+    borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 20,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#c59c6c',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
   },
   buttonDisabled: {
     opacity: 0.6,
   },
   buttonText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  adminQuickBtn: {
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  adminQuickText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#c59c6c',
+    fontSize: 14,
+    fontWeight: '600',
   },
   footerText: {
     textAlign: 'center',
-    marginTop: 24,
-    fontSize: 12,
+    marginTop: 20,
+    fontSize: 11,
+    fontWeight: '500',
   },
 });

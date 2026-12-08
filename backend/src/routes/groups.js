@@ -5,7 +5,7 @@ const { requireAuth } = require('../middleware/auth');
 const { ROLES, normalizeRole, hasRole } = require('../../../shared/roles');
 
 // GET /api/ministries (or /api/groups)
-router.get('/', async (req, res, next) => {
+router.get('/', requireAuth, async (req, res, next) => {
   try {
     const { category, search } = req.query;
     let query = `
@@ -54,7 +54,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // GET /api/ministries/:id
-router.get('/:id', async (req, res, next) => {
+router.get('/:id', requireAuth, async (req, res, next) => {
   try {
     const result = await db.query(
       `SELECT 
@@ -248,7 +248,7 @@ async function isUserMinistryManager(userId, userEmail, ministryId) {
 // ----------------------------------------------------
 
 // GET /api/ministries/:id/announcements
-router.get('/:id/announcements', async (req, res, next) => {
+router.get('/:id/announcements', requireAuth, async (req, res, next) => {
   try {
     const result = await db.query(`
       SELECT 
@@ -360,7 +360,7 @@ router.delete('/:id/announcements/:announcementId', requireAuth, async (req, res
 // ----------------------------------------------------
 
 // GET /api/ministries/:id/members
-router.get('/:id/members', async (req, res, next) => {
+router.get('/:id/members', requireAuth, async (req, res, next) => {
   try {
     const result = await db.query(`
       SELECT 
@@ -377,7 +377,7 @@ router.get('/:id/members', async (req, res, next) => {
         m.user_id
       FROM ministry_members mm
       JOIN musicians m ON m.id = mm.musician_id
-      WHERE mm.ministry_id = $1
+      WHERE mm.ministry_id = $1 AND m.active = true
       ORDER BY (CASE WHEN mm.role = 'manager' THEN 0 ELSE 1 END), m.name ASC
     `, [req.params.id]);
 
@@ -428,17 +428,12 @@ router.post('/:id/members', requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/ministries/:id/members/:musicianId - Remove person from ministry
+// DELETE /api/ministries/:id/members/:musicianId - Remove person from ministry (Admin ONLY)
 router.delete('/:id/members/:musicianId', requireAuth, async (req, res, next) => {
   try {
     const userRole = normalizeRole(req.user?.role);
-    let canManage = hasRole(userRole, [ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER]);
-    if (!canManage) {
-      canManage = await isUserMinistryManager(req.user?.id, req.user?.email, req.params.id);
-    }
-
-    if (!canManage) {
-      return res.status(403).json({ error: 'Permission denied. Members cannot remove people.' });
+    if (!hasRole(userRole, ROLES.ADMIN)) {
+      return res.status(403).json({ error: 'Permission denied. Only Admins can remove members.' });
     }
 
     await db.query(`
@@ -452,6 +447,37 @@ router.delete('/:id/members/:musicianId', requireAuth, async (req, res, next) =>
       SET member_count = (SELECT COUNT(*) FROM ministry_members WHERE ministry_id = $1)
       WHERE id = $1
     `, [req.params.id]);
+
+    // Remove ministry-associated positions from musician.roles so they do not auto-re-enroll
+    const minGroupRes = await db.query('SELECT name FROM groups WHERE id = $1', [req.params.id]);
+    const minName = minGroupRes.rows[0]?.name;
+
+    const minPosRes = await db.query(
+      'SELECT name FROM positions_template WHERE ministry_id = $1 OR ($2::text IS NOT NULL AND LOWER(ministry) = LOWER($2))',
+      [req.params.id, minName || null]
+    );
+    const minPosNames = new Set(minPosRes.rows.map(p => p.name.toLowerCase()));
+
+    const musRes = await db.query('SELECT roles FROM musicians WHERE id = $1', [req.params.musicianId]);
+    if (musRes.rows.length > 0 && Array.isArray(musRes.rows[0].roles)) {
+      const remainingRoles = musRes.rows[0].roles.filter(r => !minPosNames.has(String(r).trim().toLowerCase()));
+
+      const activeMinsRes = await db.query(`
+        SELECT DISTINCT g.name FROM ministry_members mm
+        JOIN groups g ON g.id = mm.ministry_id
+        WHERE mm.musician_id = $1 AND g.active = true
+        ORDER BY g.name ASC
+      `, [req.params.musicianId]);
+
+      const finalMinistryStr = activeMinsRes.rows.length > 0
+        ? activeMinsRes.rows.map(r => r.name).join(', ')
+        : 'None';
+
+      await db.query(
+        'UPDATE musicians SET roles = $1, ministry = $2, updated_at = NOW() WHERE id = $3',
+        [remainingRoles, finalMinistryStr, req.params.musicianId]
+      );
+    }
 
     res.json({ success: true, message: 'Person removed from ministry' });
   } catch (err) {

@@ -18,7 +18,7 @@ export default function ManualOverrideModal({
   const [candidates, setCandidates] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [notes, setNotes] = useState('');
-  const [showOnlyQualified, setShowOnlyQualified] = useState(true);
+  const [notifyWhatsApp, setNotifyWhatsApp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -27,7 +27,7 @@ export default function ManualOverrideModal({
     if (isOpen && serviceId && positionId) {
       setSelectedId(currentMusicianId || '');
       setNotes('');
-      setShowOnlyQualified(true);
+      setNotifyWhatsApp(false);
       loadCandidates();
     }
   }, [isOpen, serviceId, positionId, currentMusicianId]);
@@ -56,6 +56,7 @@ export default function ManualOverrideModal({
         musician_id: selectedId || null,
         notes,
         auto_roster: Boolean(autoFillRest && selectedId),
+        notify_whatsapp: Boolean(notifyWhatsApp && selectedId && selectedId !== currentMusicianId),
       });
       onOverrideSaved();
       onClose();
@@ -69,9 +70,7 @@ export default function ManualOverrideModal({
   if (!isOpen) return null;
 
   const qualifiedCandidates = candidates.filter((m) => m.has_role);
-  const displayedCandidates = showOnlyQualified
-    ? qualifiedCandidates
-    : candidates;
+  const displayedCandidates = qualifiedCandidates;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
@@ -101,20 +100,11 @@ export default function ManualOverrideModal({
         )}
 
         {/* Filter header */}
-        {!loading && candidates.length > 0 && (
+        {!loading && (
           <div className="flex items-center justify-between mt-3 px-1 text-xs">
             <span className="text-red-600 dark:text-red-400 font-bold">
-              {showOnlyQualified
-                ? `Showing ${qualifiedCandidates.length} member${qualifiedCandidates.length === 1 ? '' : 's'} tagged for ${positionName}`
-                : `Showing all ${candidates.length} team members`}
+              Showing {qualifiedCandidates.length} eligible member{qualifiedCandidates.length === 1 ? '' : 's'} for {positionName}
             </span>
-            <button
-              type="button"
-              onClick={() => setShowOnlyQualified(!showOnlyQualified)}
-              className="text-[11px] text-slate-500 hover:text-red-600 dark:hover:text-red-400 underline cursor-pointer"
-            >
-              {showOnlyQualified ? `Show all (${candidates.length})` : `Show only ${positionName} (${qualifiedCandidates.length})`}
-            </button>
           </div>
         )}
 
@@ -237,6 +227,23 @@ export default function ManualOverrideModal({
                 onClick={onToggleAutoFillRest}
                 className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors cursor-pointer ${
                   autoFillRest ? 'bg-red-600 justify-end' : 'bg-slate-300 dark:bg-slate-600 justify-start'
+                }`}
+              >
+                <span className="bg-white w-4 h-4 rounded-full shadow-sm" />
+              </button>
+            </div>
+          )}
+
+          {selectedId && selectedId !== currentMusicianId && (
+            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60">
+              <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                💬 Send WhatsApp invite ONLY to this person (Reply YES/NO)
+              </span>
+              <button
+                type="button"
+                onClick={() => setNotifyWhatsApp(!notifyWhatsApp)}
+                className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors cursor-pointer ${
+                  notifyWhatsApp ? 'bg-emerald-600 justify-end' : 'bg-slate-300 dark:bg-slate-600 justify-start'
                 }`}
               >
                 <span className="bg-white w-4 h-4 rounded-full shadow-sm" />

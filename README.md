@@ -1,283 +1,83 @@
-<p align="center">
-  <img src="jmrlogo.png" alt="Jesus My Rock ChurchFlow Logo" width="140" />
-</p>
+# ServeSync / ChurchFlow — Worship Team, Production & Ministry OS
 
-<h1 align="center">ChurchFlow</h1>
-
-<p align="center">
-  <strong>Comprehensive Worship & Ministry Operations Platform</strong><br>
-  <em>Built exclusively for Jesus My Rock Church — "Standing Firm on Christ the Solid Rock"</em>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/License-Proprietary-c59c6c.svg" alt="Proprietary License" />
-  <img src="https://img.shields.io/badge/Node.js-22%20LTS-22c55e.svg" alt="Node Version" />
-  <img src="https://img.shields.io/badge/React-18%20Vite-3b82f6.svg" alt="React 18" />
-  <img src="https://img.shields.io/badge/React%20Native-Expo%2052-0f172a.svg" alt="React Native Expo" />
-  <img src="https://img.shields.io/badge/PostgreSQL-16-336791.svg" alt="PostgreSQL 16" />
-  <img src="https://img.shields.io/badge/Theme-JMR%20Gold%20%23c59c6c-c59c6c.svg" alt="JMR Gold Theme" />
-</p>
+**ServeSync / ChurchFlow** is a self-hosted, full-stack worship team scheduling, production run-sheet, SongBook Pro, community feed, and WhatsApp operations platform built for **Jesus My Rock Church** (`https://serve.creativeclicks.art`).
 
 ---
 
-> [!CAUTION]
-> **PROPRIETARY SOFTWARE — NOT OPEN SOURCE**
-> This repository and all accompanying code, documentation, and assets are private and proprietary property of **Isaac David** and **Jesus My Rock Church**. Unauthorized copying, distribution, decompilation, modification, or public hosting is strictly prohibited. See [LICENSE](LICENSE) for full legal terms.
+## Architecture
+
+| Component | Stack | Port / Entry | Description |
+|---|---|---|---|
+| **Backend API** | Node.js 20/22 + Express | `3000` (Docker `3030`) — `backend/src/server.js` | REST API (`/api/*`), static PWA & marketing site (`/`, `/app`, `/avail/:token`, `/join`), background cron jobs. |
+| **Database** | PostgreSQL 16 (`postgres:16-alpine`) | `5432` — `backend/src/db/schema.sql` | Users, musicians, positions, services, assignments, SongBook, ministry classrooms, feed, WhatsApp messages/identities, `pending_admin_approvals`. |
+| **Web Frontend** | React 18 + Vite + Tailwind CSS | Dev `5173`, Prod `frontend/dist` | Responsive Web/PWA portal with in-memory JWT + `httpOnly` refresh cookie rotation. |
+| **Mobile App** | React Native (Expo `~51.0.0`) | `mobile/App.js` | Android & iOS app with `expo-secure-store` token storage, SongBook reader, Live Theater, Approvals Inbox, FCM push. |
+| **WhatsApp Gateway** | Node.js + `whatsapp-web.js` | `8001` — `whatsapp-gateway/index.js` | Persistent `LocalAuth` session, rate-limited outbound queue (`800–1200ms` jitter, 25/min cap), webhook bridge to `/api/whatsapp/webhook`. |
+| **ProPresenter Bridge** | Node.js local booth server | `tools/propresenter-booth-bridge/bridge-server.js` | Local Mac/Windows bridge for pushing SongBook setlists over Wi-Fi to ProPresenter. |
 
 ---
 
-## 🌟 Executive Overview
+## Core Features
 
-**ChurchFlow** is an enterprise-grade, self-hosted ministry scheduling, community, and worship operations platform engineered as a complete Planning Center and Church Community alternative for Jesus My Rock Church. It orchestrates:
+### 1. Admin Approval Governance
+- **YouTube Live stays 100% automatic:** Detects live broadcasts, pins a Home Feed post as *Jesus My Rock*, and dispatches FCM push notifications (`youtubeLiveService.js`).
+- **All other automatic actions require Admin approval:** Deadline auto-promotions (`deadline_auto_promote`), 24h WhatsApp reminders (`whatsapp_24h_reminder`), WhatsApp `NO` decline replacements (`decline_auto_promote`), and peer swaps (`swap_request`) queue in `pending_admin_approvals` and execute atomically only after Admin sign-off in the **Approvals Inbox** (Web, Mobile, or WhatsApp `APPROVE`/`REJECT`).
 
-- **WhatsApp Community Architecture**: A unified church communication hierarchy mirroring WhatsApp Communities:
-  - **General Announcements Broadcast**: Pastor and Admin church-wide broadcast channel with category tags, pinned alerts, and high-priority push notifications.
-  - **Church-Wide Fellowship Chat**: Real-time church chat room for open fellowship, prayer requests, and community discussions.
-  - **Dedicated Ministry Hubs**: Isolated department sub-groups (Worship, Production, Ushers, Media, Kids) with private team chats and department announcements for shift coordination without spamming the entire church.
-- **Unified People Directory & 4-Tier RBAC**: Consolidated user accounts and volunteer roster (`users` ↔ `musicians`) governed by strict 4-tier Role-Based Access Control (**Admin**, **Pastor**, **Manager**, **Member**).
-- **Dynamic Position Management**: Customizable ministry positions with multi-skill tagging, default team quotas, and seamless assignment dropdowns.
-- **Self-Service Volunteer Onboarding (`/join`)**: Dedicated mobile-optimized volunteer portal where new members set passwords, select ministry interests, and submit availability.
-- **Fairness Auto-Rostering Engine**: Proprietary auto-scheduling algorithm that balances volunteer serving frequencies, prevents back-to-back burnout, and reserves automatic backups.
-- **1-Tap WhatsApp Availability Confirmation**: Zero-login secure token links for mobile volunteers to accept or decline service calls with a single tap.
-- **Order of Service Run Sheets**: Minute-by-minute order of service timeline planner with dynamic time calculations for musicians and AV production.
-- **Cascading Service Management**: Full create, edit, and cascade deletion of services with automated cleanup across web and mobile.
-- **Music & Song Library**: Worship song catalog with keys, BPM, time signature, CCLI numbers, and chord chart integrations.
-- **Small Groups & Discipleship**: Life group tracking, leadership assignments, and meeting schedules.
-- **Native Android Mobile App**: Production React Native / Expo app compiled into an installable Android APK with push notifications and WhatsApp integration.
+### 2. Smart Rostering & Role Safety
+- **Strict Role-Only Candidate Filtering:** API (`GET /api/services/:id/candidates/:positionId`, `POST /override`, `POST /select-worship-leader`) and Web/Mobile UIs only allow members tagged for that role.
+- **Remove Cancelled Role:** `DELETE /api/services/:id/positions/:positionId` removes a cancelled role from a single service without recreating the service or deleting global role templates.
+- **Volunteer Blackout Dates (`musician_blackouts`):** Members set away/recurring blackout dates (Web/Mobile/API or WhatsApp `AWAY YYYY-MM-DD`); `autoShuffleService` skips unavailable members.
+- **Peer Swap Workflow (`swap_requests`):** Confirmed volunteers request a swap with an eligible, non-blacked-out teammate; peer acceptance queues into the Admin Approval Inbox.
+- **Rehearsal & Soundcheck Scheduling (`service_rehearsals`):** Separate call-time RSVP and check-in per service.
+- **Service-Type Templates (`service_type_templates`):** 1-click service creation pre-filling positions and Order of Service blocks.
+- **Fairness, Burnout & Song Analytics:** Consecutive-service burnout alerts (`>= 3`), confirmation rates, and most-played songs/keys.
+- **Admin Audit Trail & 1-Click Undo:** Searchable audit log with atomic rollback for recent roster overrides and removed roles.
 
----
+### 3. WhatsApp Command Center & Parity
+- Volunteers confirm/decline via `YES` / `NO`, mark blackouts (`AWAY YYYY-MM-DD`), RSVP to rehearsals (`REHEARSAL YES` / `REHEARSAL NO`), and manage swaps (`SWAP <name>`, `ACCEPT SWAP`, `DECLINE SWAP`).
+- Admins/Leaders can approve/reject pending items (`APPROVE` / `REJECT`), cancel a role (`CANCEL ROLE <role>`), and run roster commands via `whatsappCommandService.js`.
 
-## 🏛️ System Architecture
-
-```
-                                  ┌───────────────────────────────┐
-                                  │     Jesus My Rock Church      │
-                                  │     ChurchFlow Organization   │
-                                  └───────────────┬───────────────┘
-                                                  │
-                 ┌────────────────────────────────┼────────────────────────────────┐
-                 ▼                                ▼                                ▼
-       ┌──────────────────┐             ┌──────────────────┐             ┌──────────────────┐
-       │   Services &     │             │   Community &    │             │   Music Library  │
-       │   Run Sheets     │             │  Ministry Hubs   │             │   & Song Sheets  │
-       │ (Auto-Roster)    │             │ (Chat & Broadcast│             │ (CCLI, Keys, BPM)│
-       └─────────┬────────┘             └─────────┬────────┘             └─────────┬────────┘
-                 │                                │                                │
-                 └────────────────────────────────┼────────────────────────────────┘
-                                                  │
-                                                  ▼
-                                 ┌─────────────────────────────────┐
-                                 │   Unified People & Directory    │
-                                 │   (4-Tier RBAC, Single Auth)    │
-                                 └────────────────┬────────────────┘
-                                                  │
-                                                  ▼
-                                 ┌─────────────────────────────────┐
-                                 │       PostgreSQL 16 Engine      │
-                                 │  (ACID, Cascades, Transactions) │
-                                 └────────────────┬────────────────┘
-                                                  │
-                 ┌────────────────────────────────┴────────────────────────────────┐
-                 ▼                                                                 ▼
-    ┌───────────────────────────┐                                     ┌───────────────────────────┐
-    │   Web Administration      │                                     │   Android Native App      │
-    │   React 18 + Tailwind CSS │                                     │   React Native Expo 52    │
-    │   (White & JMR Gold Theme)│                                     │   (ChurchFlow Release APK)│
-    └───────────────────────────┘                                     └───────────────────────────┘
-```
+### 4. SongBook Pro, Practice Mode & Offline Cache
+- ChordPro viewer/transposer, guitar & piano chord diagrams, `.sbp` / `.pro` / `.proplaylist` / PDF booklet export, ProPresenter Wi-Fi push, **Practice Mode** audio stems/click tracks with BPM & capo, and **Offline SongBook Cache** (`AsyncStorage` / `localStorage`).
 
 ---
 
-## 📱 Mobile App (ChurchFlow Android)
-
-The ChurchFlow mobile application provides complete admin and volunteer parity on smartphones:
-
-- **Full Service Management**: Schedule new services, edit date, time, service type, theme, notes, and campus.
-- **Safe Cascade Deletion**: Delete services directly from the list or detail view with confirmation dialogs and automated cascading of assignments.
-- **Team Lineups**: View roster status (confirmed, pending, declined) with custom position icons.
-- **Auto-Roster & Team Lead**: Run fair rotations directly from your phone.
-- **Run Sheet Viewer**: Minute-by-minute timeline flow for musicians and AV production.
-- **Direct WhatsApp Roster Sharing**: One-tap formatted WhatsApp message generation for confirmed lineups.
-- **Installable APK**: Ready-to-install production APK available at `https://serve.creativeclicks.art/churchflow.apk`.
+## Security Architecture
+- **Fail-Fast Startup Validation (`backend/src/config/env.js`):** Refuses to start outside `NODE_ENV=test` if `JWT_SECRET`, `JWT_REFRESH_SECRET`, `WA_INTERNAL_TOKEN` (min 32 chars each), or `DB_PASSWORD` are missing or weak.
+- **Short-Lived HS256 JWTs + Refresh Rotation:** 15-minute access tokens verified against live DB `users.status`, `users.role`, and `users.token_version`; 256-bit SHA-256 hashed refresh tokens with reuse-detection family revocation; Web stores access token in memory + refresh token in `httpOnly; SameSite=Strict` cookie; Mobile uses `expo-secure-store`.
+- **Atomic Concurrency Locking:** PostgreSQL `BEGIN`/`COMMIT`/`ROLLBACK` transactions, `UPDATE ... WHERE status = 'pending'`, `FOR UPDATE SKIP LOCKED`, and `pg_advisory_xact_lock` / `pg_try_advisory_lock`.
+- **Input Validation & Headers:** `zod` `.strict()` validation (`backend/src/validation/`), DB `CHECK` constraints, `helmet` CSP, `X-Request-Id`, `100kb` JSON limit, `trust proxy` hop count `1`, and tiered `express-rate-limit` (5/15m login).
+- **PDPA PII Serialization:** `backend/src/utils/piiSerializer.js` restricts sensitive contact/personal fields by viewer role.
 
 ---
 
-## 🎨 Branding & Palette
+## Quick Start
 
-ChurchFlow adopts the official Jesus My Rock Church warm gold branding:
+### Docker Compose (Production)
+1. Copy `.env.example` to `.env` and generate strong secrets (see [audit/ROTATE_SECRETS.md](audit/ROTATE_SECRETS.md)):
+   ```bash
+   openssl rand -hex 48 # JWT_SECRET, JWT_REFRESH_SECRET, WA_INTERNAL_TOKEN
+   ```
+2. Start PostgreSQL 16 + App:
+   ```bash
+   docker compose up -d --build
+   ```
 
-| Color Token | Hex Code | Purpose |
-| :--- | :--- | :--- |
-| **JMR Gold (Primary)** | `#c59c6c` | Headers, primary buttons, accents, highlights |
-| **JMR Gold Light** | `#f5ede1` | Badge backgrounds, active tab pills, calendar badges |
-| **JMR Gold Border** | `#eadbc4` | Card outlines, input borders, dividers |
-| **Warm Canvas** | `#fbf8f3` | Subtle input surfaces, modal backings |
-| **Pure White** | `#ffffff` | Screen background, elevated cards |
-| **Slate Dark** | `#0f172a` | Primary typography, high contrast titles |
-| **Subtext Slate** | `#64748b` | Timestamps, subtitles, secondary metadata |
-| **Destructive Red** | `#ef4444` | Delete service, decline warnings |
-| **Success Emerald** | `#15803d` | Confirmed assignments, completed rosters |
-
----
-
-## 📂 Repository Structure
-
-```
-churchflow/
-├── backend/
-│   ├── src/
-│   │   ├── config/db.js               # PostgreSQL connection pool with SSL/retries
-│   │   ├── db/
-│   │   │   ├── schema.sql             # Relational schema (services, assignments, people)
-│   │   │   ├── migrate.js             # Idempotent migration runner
-│   │   │   └── seed.js                # Jesus My Rock initial dataset seeder
-│   │   ├── middleware/auth.js         # JWT token generator, verification & RBAC guards
-│   │   ├── routes/
-│   │   │   ├── auth.js                # Admin/volunteer authentication & tokens
-│   │   │   ├── church.js              # Church profile, campuses, & ministries
-│   │   │   ├── community.js           # General announcements, fellowship chat, & ministry hubs
-│   │   │   ├── musicians.js           # Unified user directory, custom positions, & household links
-│   │   │   ├── positions.js           # Dynamic position templates & multi-skill tags
-│   │   │   ├── services.js            # Service CRUD, PUT updates, DELETE cascade, lineup
-│   │   │   ├── songs.js               # Song library catalog with CCLI & chord links
-│   │   │   ├── groups.js              # Small group discipleship tracking
-│   │   │   ├── notifications.js       # Audit logs & device FCM tokens
-│   │   │   └── public.js              # Zero-login token responder & /join onboarding portal
-│   │   ├── services/
-│   │   │   ├── shuffleService.js      # Fairness algorithm & backup auto-promotions
-│   │   │   ├── cronService.js         # Scheduled deadline monitoring background daemon
-│   │   │   └── fcmService.js          # Firebase Cloud Messaging push service
-│   │   └── server.js                  # Main Express application, static file router & APK server
-│   ├── public/                        # Static landing, about, join onboarding & APK downloads
-│   └── tests/                         # Backend test suite
-├── frontend/                          # Web Admin Single Page App (React 18 + Vite)
-│   ├── src/
-│   │   ├── components/                # ServiceList, ServiceDetail, People, Songs, Groups
-│   │   ├── api.js                     # Unified web API client
-│   │   └── App.jsx                    # Root tabbed workspace
-│   └── tailwind.config.js             # Tailwind CSS configured with JMR Gold colors
-├── mobile/                            # React Native / Expo Native Mobile Project
-│   ├── src/
-│   │   ├── api/client.js              # Mobile API client (updateService, deleteService)
-│   │   ├── screens/                   # ServicesScreen, ServiceDetailScreen, People, Songs
-│   │   └── services/fcm.js            # FCM push notification handler
-│   ├── android/                       # Gradle project for native Android compilation
-│   ├── assets/                        # JMR icons, adaptive launcher, splash screens
-│   └── app.json                       # Deep link schemes, package name, icon configuration
-├── shared/                            # Shared role definitions & constants
-├── Dockerfile                         # Production multi-stage Docker build
-├── docker-compose.yml                 # PostgreSQL + Web/API container stack
-├── LICENSE                            # Proprietary Software License Agreement
-├── CONTRIBUTING.md                    # Internal contributor guidelines
-├── SECURITY.md                        # Security & vulnerability reporting policy
-├── CHANGELOG.md                       # Release notes and version history
-└── ARCHITECTURE.md                    # Deep-dive architecture and database design
-```
-
----
-
-## 🛠️ Quick Start & Setup
-
-### Prerequisites
-
-- **Node.js**: v20 or v22 LTS
-- **Docker & Docker Compose**: v2.20+
-- **PostgreSQL**: v15 or v16 (if running locally without Docker)
-- **Java**: OpenJDK 17 or 21 (for building Android APK)
-- **Android SDK**: Build-tools 35.0.0+ (for native compilation)
-
-### 1. Environment Configuration
-
-Copy the example environment file:
-
+### Local Development
 ```bash
-cp backend/.env.example backend/.env
+npm run install:all
+npm run dev:backend     # API on :3000
+npm run dev:frontend    # Vite on :5173
+npm --prefix whatsapp-gateway start   # Gateway on :8001
+npm --prefix mobile start             # Expo Dev Server
 ```
-
-Ensure the following variables are configured:
-
-```env
-PORT=3030
-NODE_ENV=production
-DB_HOST=db
-DB_PORT=5432
-DB_USER=servesync
-DB_PASSWORD=your_secure_password
-DB_NAME=servesync
-JWT_SECRET=your_jwt_secret_key_here
-JWT_REFRESH_SECRET=your_jwt_refresh_secret_key_here
-ADMIN_USERNAME=Isaac
-ADMIN_PASSWORD=your_admin_password
-ADMIN_EMAIL=isaac@jesusmyrock.org
-```
-
-### 2. Docker Deployment
-
-Launch the PostgreSQL database and application container:
-
-```bash
-docker compose up -d --build
-```
-
-Run database migrations:
-
-```bash
-docker compose exec app node backend/src/db/migrate.js
-```
-
-Seed the initial Jesus My Rock Church dataset:
-
-```bash
-docker compose exec app node backend/src/db/seed.js
-```
-
-### 3. Local Development
-
-**Backend API:**
-```bash
-cd backend
-npm install
-npm run dev
-```
-
-**Frontend Web App:**
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-**Mobile Android App:**
-```bash
-cd mobile
-npm install
-npx expo start
-```
-
-To compile the release APK:
-```bash
-cd mobile/android
-./gradlew assembleRelease --no-daemon
-```
-The compiled binary will be generated at:
-`mobile/android/app/build/outputs/apk/release/app-release.apk`
 
 ---
 
-## 🔐 Role-Based Access Control (4-Tier RBAC)
-
-ChurchFlow enforces a consolidated 4-tier Role-Based Access Control model across both the API gateway and the UI layers:
-
-| Role | Permissions & Access Scope |
-| :--- | :--- |
-| **Admin** | Full system master control. Super-admin privileges, organization settings, campus & department management, user role provisioning, staff position management, fairness engine configuration, and database administration. |
-| **Pastor** | Pastoral leadership oversight. Publish church-wide general announcements, view all ministry hubs, sermon run sheets, member pastoral notes, and discipleship groups. |
-| **Manager** | Department & ministry leadership (e.g., Worship Leader, Production Director). Manage dedicated ministry hubs, post department announcements, lead team chat spaces, assign volunteers to services, and approve replacements. |
-| **Member** | Church member & serving volunteer. View personal serving schedule, participate in church fellowship chat, access assigned ministry hubs and team chats, 1-tap WhatsApp RSVP confirmations, and self-manage profile. |
-
----
-
-## 🛡️ Proprietary Notice
-
-Copyright &copy; 2026 **Isaac David** & **Jesus My Rock Church**. All Rights Reserved.  
-This software is strictly private and proprietary. No part of this software may be reproduced, distributed, transmitted, or displayed in any form without express prior written permission.
+## Testing & Verification
+```bash
+npm --prefix backend test                       # 117/117 backend + real Postgres 16 race tests
+node --test mobile/tests/audit_screens.test.js  # 11/11 mobile static & AST checks
+npm --prefix frontend run build                 # Vite production build
+```
+CI runs all checks automatically via `.github/workflows/ci.yml` (including PostgreSQL 16 service container, `npm audit --audit-level=high`, `gitleaks`, and `trivy`).

@@ -1,0 +1,119 @@
+=== PHASE 5: MOBILE AUDIT ===
+--- 1. Token Storage (AsyncStorage vs SecureStore) ---
+mobile/src/api/client.js:6:import AsyncStorage from '@react-native-async-storage/async-storage';
+mobile/src/api/client.js:38:        AsyncStorage.getItem('@churchflow_token'),
+mobile/src/api/client.js:39:        AsyncStorage.getItem('@churchflow_refresh_token'),
+mobile/src/api/client.js:40:        AsyncStorage.getItem('@churchflow_user'),
+mobile/src/api/client.js:64:        await AsyncStorage.setItem('@churchflow_token', token);
+mobile/src/api/client.js:66:        await AsyncStorage.removeItem('@churchflow_token');
+mobile/src/api/client.js:69:        await AsyncStorage.setItem('@churchflow_refresh_token', refreshToken);
+mobile/src/api/client.js:71:        await AsyncStorage.removeItem('@churchflow_refresh_token');
+mobile/src/api/client.js:74:        await AsyncStorage.setItem('@churchflow_user', JSON.stringify(user));
+mobile/src/api/client.js:77:      console.warn('AsyncStorage setTokens error:', e);
+mobile/src/api/client.js:85:      await AsyncStorage.multiRemove([
+mobile/src/utils/offlineSongbookCache.js:1:import AsyncStorage from '@react-native-async-storage/async-storage';
+mobile/src/utils/offlineSongbookCache.js:9:    const raw = await AsyncStorage.getItem(SETLIST_CACHE_KEY);
+mobile/src/utils/offlineSongbookCache.js:12:    await AsyncStorage.setItem(SETLIST_CACHE_KEY, JSON.stringify(map));
+mobile/src/utils/offlineSongbookCache.js:18:    const raw = await AsyncStorage.getItem(SETLIST_CACHE_KEY);
+--- 2. UI Wiring Check for 8 New Features ---
+Mobile UI usage of getBlackouts: 0
+Mobile UI usage of createSwapRequest: 0
+Mobile UI usage of saveServiceRehearsal: 0
+Mobile UI usage of getAnalyticsOverview: 0
+Mobile UI usage of createServiceFromTemplate: 0
+Mobile UI usage of getPracticeTracks: 0
+Mobile UI usage of getAuditTrail: 0
+Mobile UI usage of undoAuditAction: 0
+--- 3. mobile/app.json ---
+{
+  "expo": {
+    "name": "ChurchFlow",
+    "slug": "churchflow",
+    "version": "1.4.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "scheme": "churchflow",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "art.creativeclicks.churchflow",
+      "infoPlist": {
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "UISupportsDocumentBrowser": true,
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "SongBook Pro Backup",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "art.creativeclicks.churchflow.sbp",
+              "public.data",
+              "public.content",
+              "public.archive",
+              "public.zip-archive",
+              "public.json"
+            ]
+          }
+        ],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "art.creativeclicks.churchflow.sbp",
+            "UTTypeDescription": "SongBook Pro File",
+            "UTTypeConformsTo": [
+              "public.data",
+              "public.archive"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "sbp",
+                "sbpbackup"
+              ],
+              "public.mime-type": [
+                "application/octet-stream",
+                "application/zip"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "android": {
+      "package": "art.creativeclicks.churchflow",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "serve.creativeclicks.art",
+              "pathPrefix": "/avail"
+            },
+            {
+              "scheme": "churchflow",
+              "host": "avail"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
+    },
+    "extra": {
+      "eas": {
+        "projectId": "churchflow-jesus-my-rock"
+      }
+    }
+  }
+}

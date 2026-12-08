@@ -1,0 +1,48 @@
+=== 1. HEALTH CHECK ===
+Health: 200 {"status":"ok","service":"churchflow-worship-management","timestamp":"2026-12-08T20:32:35.726Z","church":"Jesus My Rock Church"}
+
+=== 2. LOGIN AS ADMIN ===
+Admin login: 200 hasToken: true
+
+=== 3. STALE 30-DAY JWT AFTER USER DISABLE & DELETE ===
+Disable user status: 200 disabled
+Old JWT reuse after DISABLE on /api/services: 200 (BUG if 200!)
+Delete user status: 200
+Old JWT reuse after DELETE on /api/services: 200 (BUG if 200!)
+
+=== 4. JWT ATTACK VECTORS ===
+Tampered token: 401 { error: 'Unauthorized: Invalid token' }
+alg:none token: 401 { error: 'Unauthorized: Invalid token' }
+Wrong secret token: 401 { error: 'Unauthorized: Invalid token' }
+Hardcoded fallback secret forged token: 401 (CRITICAL if 200!)
+Expired token: 401 { error: 'Unauthorized: Invalid token' }
+
+=== 5. USER ENUMERATION & LOGOUT ===
+Bad username msg: 401 { error: 'Invalid credentials' }
+Bad password msg: 401 { error: 'Invalid credentials' }
+POST /api/auth/logout: 404
+
+=== 6. BRUTE-FORCE RATE LIMIT TEST (35 bad logins) ===
+35 login attempts status counts: { '401': 22, '429': 13 }
+=== 7. GIT HISTORY SECRET SCAN (since gitleaks not installed) ===
+150846d feat: ChurchFlow complete worship management system with light theme, fairness scheduler & marketing landing page
+7243f41 feat(songbook): user-scoped SongBook integration, persistent login, online search & instant import
+710b5d3 feat(whatsapp): integrate automated WhatsApp roster notifications, emergency promotions, and group broadcasts
+6e1b372 feat: implement volunteer name claim, device lock, and 4-digit phone PIN verification for public availability
+71d35dd feat: add Ministry Hub stream, roster management, AI chatbot, and unified users across web and mobile
+710cbb7 feat: Implement JMR gold branding, mobile service management & cascade deletion, and proprietary documentation
+150846d feat: ChurchFlow complete worship management system with light theme, fairness scheduler & marketing landing page
+=== 8. ENV & DOCKERFILE AUDIT ===
+Dockerfile:28:EXPOSE 3000
+docker-compose.yml:18:      DB_USER: ${DB_USER:-servesync}
+docker-compose.yml:19:      DB_PASSWORD: ${DB_PASSWORD}
+docker-compose.yml:21:      JWT_SECRET: ${JWT_SECRET}
+docker-compose.yml:36:      POSTGRES_USER: ${DB_USER:-servesync}
+docker-compose.yml:37:      POSTGRES_PASSWORD: ${DB_PASSWORD}
+docker-compose.yml:42:      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-servesync} -d ${DB_NAME:-servesync}"]
+backend/src/middleware/auth.js:4:const JWT_SECRET = process.env.JWT_SECRET || 'servesync_jwt_super_secret_key_2026';
+backend/src/middleware/auth.js:23:    JWT_SECRET,
+backend/src/middleware/auth.js:60:    const decoded = jwt.verify(token, JWT_SECRET);
+backend/src/middleware/auth.js:100:  JWT_SECRET,
+backend/src/config/db.js:12:  user: process.env.DB_USER || 'servesync',
+backend/src/config/db.js:13:  password: process.env.DB_PASSWORD || 'servesync_secret',

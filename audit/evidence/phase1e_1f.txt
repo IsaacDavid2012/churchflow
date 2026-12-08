@@ -1,0 +1,30 @@
+=== PHASE 1E: WHATSAPP WEBHOOK SECURITY ===
+Webhook NO token: 403
+Webhook WRONG token: 403
+Non-admin member sending APPROVE: 200 {
+  handled: false,
+  logged: true,
+  serviceId: '126cbb0d-7dbe-4450-92db-95e038a26699',
+  musicianId: '75d1bab2-d217-499e-9b6b-9ace23ec3104'
+}
+Non-admin member sending CANCEL ROLE: 200 {
+  handled: false,
+  logged: true,
+  serviceId: '126cbb0d-7dbe-4450-92db-95e038a26699',
+  musicianId: '75d1bab2-d217-499e-9b6b-9ace23ec3104'
+}
+Malformed date AWAY 9999-99-99 (012 prefix): 500 {
+  error: 'Failed to process WhatsApp webhook',
+  details: 'date/time field value out of range: "9999-99-99"'
+}
+
+=== PHASE 1F: TRANSPORT, HEADERS, CORS ===
+Health headers:
+  x-content-type-options: nosniff
+  x-frame-options: SAMEORIGIN
+  referrer-policy: strict-origin-when-cross-origin
+  strict-transport-security: null
+  content-security-policy: null
+  access-control-allow-origin: null
+  x-powered-by: Express
+Allowed Origin CORS header: https://serve.creativeclicks.art

@@ -83,16 +83,16 @@ export default function HomeScreen({ user, isDark = false, onSelectService, onNa
   const canPost = hasRole(userRole, [ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER]);
 
   const colors = {
-    bg: isDark ? '#020617' : '#ffffff',
-    card: isDark ? '#0f172a' : '#ffffff',
-    border: isDark ? '#1e293b' : '#eadbc4',
-    text: isDark ? '#ffffff' : '#0f172a',
+    bg: isDark ? '#090d16' : '#f8fafc',
+    card: isDark ? '#111827' : '#ffffff',
+    border: isDark ? '#1e293b' : '#e2e8f0',
+    text: isDark ? '#f8fafc' : '#0f172a',
     subText: isDark ? '#94a3b8' : '#64748b',
-    primary: '#c59c6c',
-    primaryLight: isDark ? '#2e2112' : '#f5ede1',
-    primaryDark: '#8c6738',
-    inputBg: isDark ? '#1e293b' : '#fbf8f3',
-    modalBg: isDark ? '#0f172a' : '#ffffff',
+    primary: isDark ? '#f8fafc' : '#0f172a',
+    primaryLight: isDark ? '#1e293b' : '#f1f5f9',
+    primaryDark: isDark ? '#e2e8f0' : '#09090b',
+    inputBg: isDark ? '#0f172a' : '#f8fafc',
+    modalBg: isDark ? '#111827' : '#ffffff',
     danger: '#e11d48',
   };
 
@@ -2142,6 +2142,14 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   modalInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    marginBottom: 12,
+  },
+  input: {
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,

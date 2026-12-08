@@ -29,6 +29,8 @@ import MinistriesScreen from './src/screens/MinistriesScreen';
 import SongBookScreen from './src/screens/SongBookScreen';
 import ChurchScreen from './src/screens/ChurchScreen';
 import PublicConfirmScreen from './src/screens/PublicConfirmScreen';
+import WhatsAppHubScreen, { isIsaacAdmin } from './src/screens/WhatsAppHubScreen';
+import ApprovalsScreen from './src/screens/ApprovalsScreen';
 import ErrorBoundary from './src/components/ErrorBoundary';
 
 export default function App() {
@@ -40,6 +42,7 @@ export default function App() {
   const [selectedService, setSelectedService] = useState(null);
   const [publicToken, setPublicToken] = useState(null);
   const [pendingSbpUri, setPendingSbpUri] = useState(null);
+  const [moreSheetVisible, setMoreSheetVisible] = useState(false);
   const lastBackPressRef = useRef(0);
 
   const switchTab = (nextTab) => {
@@ -132,10 +135,10 @@ export default function App() {
         rawUrl.toLowerCase().endsWith('.sbp') ||
         rawUrl.toLowerCase().endsWith('.sbpbackup') ||
         rawUrl.startsWith('content://') ||
-        (rawUrl.startsWith('file://') && (rawUrl.includes('.sbp') || rawUrl.includes('WhatsApp') || rawUrl.includes('SongBook')))
+        rawUrl.startsWith('file://')
       ) {
         setPendingSbpUri(rawUrl);
-        switchTab('songbook');
+        setActiveTab('songbook');
         return;
       }
 
@@ -189,14 +192,38 @@ export default function App() {
   };
 
   const themeColors = {
-    bg: isDark ? '#020617' : '#ffffff',
+    bg: isDark ? '#090d16' : '#f8fafc',
     navBg: isDark ? '#0f172a' : '#ffffff',
-    border: isDark ? '#1e293b' : '#eadbc4',
-    text: isDark ? '#ffffff' : '#0f172a',
+    border: isDark ? '#1e293b' : '#e2e8f0',
+    text: isDark ? '#f8fafc' : '#0f172a',
     subText: isDark ? '#94a3b8' : '#64748b',
-    primary: '#c59c6c',
-    activeTabBg: isDark ? '#1e293b' : '#f5ede1',
+    primary: isDark ? '#f8fafc' : '#0f172a',
+    activeTabBg: isDark ? '#1e293b' : '#f1f5f9',
   };
+
+  const tabTitles = {
+    home: 'Overview',
+    services: 'Services',
+    songbook: 'SongBook',
+    ministries: 'Ministries',
+    groups: 'Ministries',
+    people: 'People Directory',
+    positions: 'Positions & Roles',
+    church: 'Organization',
+    whatsapp: 'WhatsApp Hub',
+    approvals: 'Admin Approvals',
+  };
+
+  const primaryBottomTabs = [
+    { id: 'home', label: 'Home', iconActive: 'grid', iconInactive: 'grid-outline' },
+    { id: 'services', label: 'Services', iconActive: 'calendar', iconInactive: 'calendar-outline' },
+    { id: 'songbook', label: 'SongBook', iconActive: 'musical-notes', iconInactive: 'musical-notes-outline' },
+    { id: 'ministries', label: 'Teams', iconActive: 'people-circle', iconInactive: 'people-circle-outline' },
+  ];
+
+  const isMoreTabActive = ['people', 'positions', 'church', 'whatsapp', 'approvals'].includes(activeTab);
+  const showIsaacWhatsApp = isIsaacAdmin(user);
+  const isAdminUser = String(user?.role || '').toLowerCase() === 'admin';
 
   if (loading) {
     return (
@@ -230,7 +257,7 @@ export default function App() {
         </ErrorBoundary>
       ) : (
         <View style={styles.mainWrapper}>
-          {/* Top Main Navigation Header */}
+          {/* Minimalist Android Top App Bar */}
           <View
             style={[
               styles.topHeader,
@@ -238,7 +265,7 @@ export default function App() {
             ]}
           >
             <View style={styles.headerBrand}>
-              <View style={styles.logoBadge}>
+              <View style={[styles.logoBadge, { borderColor: themeColors.border }]}>
                 <Image
                   source={require('./assets/jmrlogo.png')}
                   style={styles.logoImage}
@@ -246,9 +273,11 @@ export default function App() {
                 />
               </View>
               <View>
-                <Text style={[styles.brandTitle, { color: themeColors.text }]}>ChurchFlow</Text>
-                <Text style={[styles.brandSub, { color: themeColors.primary }]}>
-                  Jesus My Rock
+                <Text style={[styles.brandTitle, { color: themeColors.text }]}>
+                  {tabTitles[activeTab] || 'ChurchFlow'}
+                </Text>
+                <Text style={[styles.brandSub, { color: themeColors.subText }]}>
+                  ChurchFlow · Jesus My Rock
                 </Text>
               </View>
             </View>
@@ -259,17 +288,20 @@ export default function App() {
                 onPress={handleToggleTheme}
               >
                 <Ionicons
-                  name={isDark ? 'sunny' : 'moon'}
-                  size={18}
-                  color={isDark ? '#facc15' : '#475569'}
+                  name={isDark ? 'sunny-outline' : 'moon-outline'}
+                  size={17}
+                  color={themeColors.text}
                 />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.userBadge, { backgroundColor: isDark ? '#1e293b' : '#f5ede1' }]}
+                style={[
+                  styles.userBadge,
+                  { backgroundColor: themeColors.activeTabBg, borderColor: themeColors.border, borderWidth: 1 },
+                ]}
                 onPress={() => switchTab('church')}
               >
-                <Text style={[styles.userBadgeText, { color: '#9e7343' }]}>
+                <Text style={[styles.userBadgeText, { color: themeColors.text }]}>
                   {(user?.name || 'U').slice(0, 2).toUpperCase()}
                 </Text>
               </TouchableOpacity>
@@ -320,170 +352,171 @@ export default function App() {
                   onLogout={handleLogout}
                 />
               )}
+              {activeTab === 'whatsapp' && (
+                <WhatsAppHubScreen user={user} isDark={isDark} />
+              )}
+              {activeTab === 'approvals' && (
+                <ApprovalsScreen user={user} isDark={isDark} />
+              )}
             </View>
           </ErrorBoundary>
 
-          {/* Bottom Tab Bar with Ionicons */}
+          {/* Minimalist Android Material-3 Bottom Navigation Bar */}
           <View
             style={[
               styles.bottomTabBar,
               { backgroundColor: themeColors.navBg, borderColor: themeColors.border },
             ]}
           >
-            <TouchableOpacity
-              style={styles.tabItem}
-              onPress={() => switchTab('home')}
-            >
-              <Ionicons
-                name={activeTab === 'home' ? 'home' : 'home-outline'}
-                size={22}
-                color={activeTab === 'home' ? themeColors.primary : themeColors.subText}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: activeTab === 'home' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'home' ? '800' : '600',
-                  },
-                ]}
-              >
-                Home
-              </Text>
-            </TouchableOpacity>
+            {primaryBottomTabs.map((item) => {
+              const isSelected =
+                activeTab === item.id ||
+                (item.id === 'ministries' && activeTab === 'groups');
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.tabItem}
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    setMoreSheetVisible(false);
+                    switchTab(item.id);
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.tabIndicatorPill,
+                      isSelected && { backgroundColor: themeColors.activeTabBg },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isSelected ? item.iconActive : item.iconInactive}
+                      size={20}
+                      color={isSelected ? themeColors.primary : themeColors.subText}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      {
+                        color: isSelected ? themeColors.primary : themeColors.subText,
+                        fontWeight: isSelected ? '700' : '500',
+                      },
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
 
             <TouchableOpacity
               style={styles.tabItem}
-              onPress={() => switchTab('services')}
+              activeOpacity={0.7}
+              onPress={() => setMoreSheetVisible((prev) => !prev)}
             >
-              <Ionicons
-                name={activeTab === 'services' ? 'calendar' : 'calendar-outline'}
-                size={22}
-                color={activeTab === 'services' ? themeColors.primary : themeColors.subText}
-              />
+              <View
+                style={[
+                  styles.tabIndicatorPill,
+                  (isMoreTabActive || moreSheetVisible) && {
+                    backgroundColor: themeColors.activeTabBg,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    isMoreTabActive || moreSheetVisible
+                      ? 'ellipsis-horizontal'
+                      : 'ellipsis-horizontal-outline'
+                  }
+                  size={20}
+                  color={
+                    isMoreTabActive || moreSheetVisible
+                      ? themeColors.primary
+                      : themeColors.subText
+                  }
+                />
+              </View>
               <Text
                 style={[
                   styles.tabLabel,
                   {
-                    color: activeTab === 'services' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'services' ? '800' : '600',
+                    color:
+                      isMoreTabActive || moreSheetVisible
+                        ? themeColors.primary
+                        : themeColors.subText,
+                    fontWeight: isMoreTabActive || moreSheetVisible ? '700' : '500',
                   },
                 ]}
               >
-                Services
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.tabItem}
-              onPress={() => switchTab('songbook')}
-            >
-              <Ionicons
-                name={activeTab === 'songbook' ? 'musical-notes' : 'musical-notes-outline'}
-                size={22}
-                color={activeTab === 'songbook' ? themeColors.primary : themeColors.subText}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: activeTab === 'songbook' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'songbook' ? '800' : '600',
-                  },
-                ]}
-              >
-                SongBook
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.tabItem}
-              onPress={() => switchTab('people')}
-            >
-              <Ionicons
-                name={activeTab === 'people' ? 'people' : 'people-outline'}
-                size={22}
-                color={activeTab === 'people' ? themeColors.primary : themeColors.subText}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: activeTab === 'people' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'people' ? '800' : '600',
-                  },
-                ]}
-              >
-                People
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.tabItem}
-              onPress={() => switchTab('positions')}
-            >
-              <Ionicons
-                name={activeTab === 'positions' ? 'layers' : 'layers-outline'}
-                size={22}
-                color={activeTab === 'positions' ? themeColors.primary : themeColors.subText}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: activeTab === 'positions' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'positions' ? '800' : '600',
-                  },
-                ]}
-              >
-                Positions
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.tabItem}
-              onPress={() => switchTab('ministries')}
-            >
-              <Ionicons
-                name={activeTab === 'ministries' || activeTab === 'groups' ? 'heart-circle' : 'heart-circle-outline'}
-                size={22}
-                color={activeTab === 'ministries' || activeTab === 'groups' ? themeColors.primary : themeColors.subText}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: activeTab === 'ministries' || activeTab === 'groups' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'ministries' || activeTab === 'groups' ? '800' : '600',
-                  },
-                ]}
-              >
-                Ministries
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.tabItem}
-              onPress={() => switchTab('church')}
-            >
-              <Ionicons
-                name={activeTab === 'church' ? 'business' : 'business-outline'}
-                size={22}
-                color={activeTab === 'church' ? themeColors.primary : themeColors.subText}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  {
-                    color: activeTab === 'church' ? themeColors.primary : themeColors.subText,
-                    fontWeight: activeTab === 'church' ? '800' : '600',
-                  },
-                ]}
-              >
-                Church
+                More
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* Minimalist Bottom Drawer for Directory & Settings */}
+          {moreSheetVisible && (
+            <TouchableOpacity
+              style={styles.sheetBackdrop}
+              activeOpacity={1}
+              onPress={() => setMoreSheetVisible(false)}
+            >
+              <View
+                style={[
+                  styles.sheetCard,
+                  { backgroundColor: themeColors.navBg, borderColor: themeColors.border },
+                ]}
+              >
+                <View style={styles.sheetHandle} />
+                <Text style={[styles.sheetHeaderTitle, { color: themeColors.subText }]}>
+                  Directory & Administration
+                </Text>
+
+                {[
+                  ...(isAdminUser
+                    ? [{ id: 'approvals', label: 'Admin Approvals Inbox', icon: 'shield-checkmark-outline' }]
+                    : []),
+                  ...(showIsaacWhatsApp
+                    ? [{ id: 'whatsapp', label: 'WhatsApp Messenger Hub', icon: 'logo-whatsapp' }]
+                    : []),
+                  { id: 'people', label: 'People Directory', icon: 'people-outline' },
+                  { id: 'positions', label: 'Positions & Roles', icon: 'layers-outline' },
+                  { id: 'church', label: 'Organization & Account', icon: 'business-outline' },
+                ].map((navItem) => {
+                  const active = activeTab === navItem.id;
+                  return (
+                    <TouchableOpacity
+                      key={navItem.id}
+                      style={[
+                        styles.sheetRow,
+                        active && { backgroundColor: themeColors.activeTabBg },
+                      ]}
+                      onPress={() => {
+                        setMoreSheetVisible(false);
+                        switchTab(navItem.id);
+                      }}
+                    >
+                      <Ionicons
+                        name={navItem.icon}
+                        size={19}
+                        color={active ? themeColors.primary : themeColors.subText}
+                      />
+                      <Text
+                        style={[
+                          styles.sheetRowText,
+                          {
+                            color: themeColors.text,
+                            fontWeight: active ? '700' : '500',
+                          },
+                        ]}
+                      >
+                        {navItem.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </TouchableOpacity>
+          )}
         </View>
       )}
     </SafeAreaView>
@@ -504,23 +537,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   topHeader: {
-    height: 56,
+    height: 54,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     borderBottomWidth: 1,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.05,
-        shadowRadius: 2,
-      },
-      android: {
-        elevation: 2,
-      },
-    }),
   },
   headerBrand: {
     flexDirection: 'row',
@@ -528,12 +550,11 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   logoBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 8,
     backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#eadbc4',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 2,
@@ -543,60 +564,108 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   brandTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: -0.3,
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
   brandSub: {
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 1,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   iconButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 8,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
   userBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
   },
   userBadgeText: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 11,
+    fontWeight: '700',
   },
   contentContainer: {
     flex: 1,
   },
   bottomTabBar: {
-    height: 60,
+    height: 62,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
     borderTopWidth: 1,
-    paddingHorizontal: 4,
-    paddingBottom: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   tabItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
+  },
+  tabIndicatorPill: {
+    width: 48,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabLabel: {
-    fontSize: 10,
+    fontSize: 11,
     marginTop: 2,
+    letterSpacing: -0.1,
+  },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 62,
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 18,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#cbd5e1',
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  sheetHeaderTitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginBottom: 8,
+    paddingHorizontal: 8,
+  },
+  sheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  sheetRowText: {
+    fontSize: 14,
   },
 });

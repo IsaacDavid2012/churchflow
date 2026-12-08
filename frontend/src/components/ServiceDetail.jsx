@@ -26,7 +26,7 @@ import ManualOverrideModal from './ManualOverrideModal';
 import ShareLinkModal from './ShareLinkModal';
 import OrderOfServicePlanner from './OrderOfServicePlanner';
 
-export default function ServiceDetail({ serviceId, onBack, user }) {
+export default function ServiceDetail({ serviceId, onBack, user, onOpenWhatsAppChat }) {
   const userRole = (user?.role || '').toLowerCase();
   const canDeleteServices = ['admin', 'pastor'].includes(userRole);
   const canManage = ['admin', 'pastor', 'manager', 'leader'].includes(userRole);
@@ -67,12 +67,17 @@ export default function ServiceDetail({ serviceId, onBack, user }) {
   const [notifications, setNotifications] = useState([]);
 
   useEffect(() => {
-    loadServiceDetails();
+    loadServiceDetails(true);
+    // Live background polling so WhatsApp YES/NO confirmations and auto-replacements update on screen automatically
+    const interval = setInterval(() => {
+      loadServiceDetails(false);
+    }, 4000);
+    return () => clearInterval(interval);
   }, [serviceId]);
 
-  async function loadServiceDetails() {
-    setLoading(true);
-    setError('');
+  async function loadServiceDetails(showSpinner = false) {
+    if (showSpinner && !data) setLoading(true);
+    if (showSpinner) setError('');
     try {
       const res = await api.getService(serviceId);
       setData(res);
@@ -80,13 +85,13 @@ export default function ServiceDetail({ serviceId, onBack, user }) {
         const notifs = await api.getNotifications({ service_id: serviceId, limit: 30 });
         setNotifications(notifs || []);
       } catch (e) {
-        setNotifications([]);
+        if (showSpinner) setNotifications([]);
       }
     } catch (err) {
       console.error('loadServiceDetails error:', err);
-      setError(err.message || 'Failed to load service details');
+      if (showSpinner) setError(err.message || 'Failed to load service details');
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   }
 
@@ -378,6 +383,7 @@ export default function ServiceDetail({ serviceId, onBack, user }) {
           onOverrideClick={openOverrideModal}
           autoFillRest={autoFillRest}
           onToggleAutoFillRest={handleToggleAutoFillRest}
+          onOpenWhatsAppChat={onOpenWhatsAppChat}
         />
       )}
 

@@ -25,7 +25,7 @@ import {
   MessageSquare,
   AlertCircle
 } from 'lucide-react';
-import { api } from '../api';
+import { api, getAccessToken } from '../api';
 import MediaAttachmentCard from './MediaAttachmentCard';
 
 export default function HomeFeed({ currentUser, onNavigateTab }) {
@@ -247,7 +247,7 @@ export default function HomeFeed({ currentUser, onNavigateTab }) {
         const formData = new FormData();
         formData.append('file', file);
 
-        const token = localStorage.getItem('servesync_token');
+        const token = getAccessToken();
         const res = await fetch('/api/community/upload', {
           method: 'POST',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -784,10 +784,10 @@ export default function HomeFeed({ currentUser, onNavigateTab }) {
                     {/* 16:9 Video Player */}
                     <div className="relative w-full aspect-video bg-black">
                       <iframe
-                        src={`https://www.youtube.com/embed/${liveVideoId}?autoplay=1&rel=0`}
+                        src={`https://www.youtube.com/embed/${liveVideoId}?autoplay=0&rel=0`}
                         title={post.title || 'Jesus My Rock Live Broadcast'}
                         className="w-full h-full border-0"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
                     </div>

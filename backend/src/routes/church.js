@@ -8,7 +8,11 @@ const { ROLES } = require('../../../shared/roles');
 router.get('/', async (req, res, next) => {
   try {
     const profileRes = await db.query('SELECT * FROM church_profile LIMIT 1');
-    const profile = profileRes.rows[0] || {
+    const rawProfile = profileRes.rows[0] ? { ...profileRes.rows[0] } : null;
+    if (rawProfile) {
+      delete rawProfile.youtube_api_key;
+    }
+    const profile = rawProfile || {
       name: 'Jesus My Rock Church',
       tagline: 'Standing Firm on Christ the Solid Rock',
       lead_pastor: 'Pastor Joseph',

@@ -200,10 +200,15 @@ export default function MinistryHub({ ministry, currentUser, onBack }) {
   }
 
   async function handleRemoveMember(musicianId, name) {
-    if (!canManageMembers) return;
-    if (!window.confirm(`Remove ${name} from ${ministry.name}?`)) return;
+    if (!isAdmin) {
+      alert('Only Admins have permission to remove members.');
+      return;
+    }
+    if (!window.confirm(`Remove ${name} from ${ministry.name}? This action can only be done by an Admin.`)) return;
     try {
-      await api.removeMinistryMember(ministry.id, musicianId);
+      if (typeof api.removeMinistryMember === 'function') {
+        await api.removeMinistryMember(ministry.id, musicianId);
+      }
       loadMembers();
     } catch (err) {
       alert(err.message || 'Failed to remove member');
@@ -790,12 +795,12 @@ export default function MinistryHub({ ministry, currentUser, onBack }) {
                             </button>
                           )}
 
-                          {/* Remove from Ministry */}
-                          {canManageMembers && (
+                          {/* Remove from Ministry (Admin ONLY) */}
+                          {isAdmin && (
                             <button
                               onClick={() => handleRemoveMember(m.musician_id, m.name)}
                               className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                              title="Remove from Ministry"
+                              title="Remove from Ministry (Admin only)"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

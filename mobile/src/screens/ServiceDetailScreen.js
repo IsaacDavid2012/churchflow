@@ -100,9 +100,9 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
   const [broadcastingWa, setBroadcastingWa] = useState(false);
   const [waBroadcastResult, setWaBroadcastResult] = useState(null);
 
-  const fetchServiceData = async () => {
+  const fetchServiceData = async (showSpinner = true) => {
     try {
-      setLoading(true);
+      if (showSpinner && lineup.length === 0) setLoading(true);
       const [svcData, musiciansData, logsData, campusesData, typesData] = await Promise.all([
         api.getService(service.id),
         api.getMusicians().catch(() => []),
@@ -128,20 +128,31 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
       setAuditLogs(Array.isArray(logsData) ? logsData : []);
 
       if (Array.isArray(musiciansData)) {
-        setWorshipLeaders(musiciansData);
+        const eligibleLeaders = musiciansData.filter((m) => {
+          const roleList = Array.isArray(m.roles) ? m.roles : [];
+          return roleList.some((r) => {
+            const lower = String(r || '').toLowerCase();
+            return lower.includes('worship leader') || lower.includes('team lead');
+          });
+        });
+        setWorshipLeaders(eligibleLeaders);
       }
       if (Array.isArray(campusesData)) {
         setCampuses(campusesData);
       }
     } catch (err) {
-      console.error('Fetch service detail error:', err);
+      if (showSpinner) console.error('Fetch service detail error:', err);
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchServiceData();
+    fetchServiceData(true);
+    const interval = setInterval(() => {
+      fetchServiceData(false);
+    }, 4000);
+    return () => clearInterval(interval);
   }, [service.id]);
 
   // Handle Android Hardware / Swipe Back Button
@@ -336,8 +347,8 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
     setLoadingCandidates(true);
     try {
       const cList = await api.getCandidates(service.id, slot.positionId);
-      const list = Array.isArray(cList) ? cList : (cList?.candidates || []);
-      setCandidates(list);
+      const rawList = Array.isArray(cList) ? cList : (cList?.candidates || []);
+      setCandidates(rawList.filter((c) => c.has_role !== false));
     } catch (err) {
       console.error('Fetch candidates error:', err);
       setCandidates([]);
@@ -1024,16 +1035,66 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
                       ) : null}
                     </View>
 
-                    {/* Swap / Assign Action */}
+                    {/* Single-Person WhatsApp Notify & Swap / Assign Action */}
                     {canManage && (
-                      <TouchableOpacity
-                        style={[styles.assignBtn, { borderColor: colors.border }]}
-                        onPress={() => handleOpenAssignModal(slot)}
-                      >
-                        <Text style={[styles.assignBtnText, { color: colors.text }]}>
-                          {hasMusician ? 'Swap' : '+ Assign'}
-                        </Text>
-                      </TouchableOpacity>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        {hasMusician && (
+                          <TouchableOpacity
+                            style={[
+                              styles.assignBtn,
+                              { borderColor: '#86efac', backgroundColor: '#dcfce7', flexDirection: 'row', alignItems: 'center', gap: 4 },
+                            ]}
+                            onPress={async () => {
+                              try {
+                                const res = await api.sendWhatsAppNotifyMember(service.id, {
+                                  musician_id: primary.musicianId || primary.musician_id || primary.id,
+                                  position_id: slot.positionId,
+                                });
+                                Alert.alert('WhatsApp Sent', res.message || `Sent WhatsApp invite directly to ${primary.name}!`);
+                              } catch (err) {
+                                Alert.alert('WhatsApp Error', err.message || `Failed to message ${primary.name}`);
+                              }
+                            }}
+                          >
+                            <Ionicons name="logo-whatsapp" size={14} color="#15803d" />
+                            <Text style={[styles.assignBtnText, { color: '#15803d' }]}>Notify</Text>
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity
+                          style={[styles.assignBtn, { borderColor: colors.border }]}
+                          onPress={() => handleOpenAssignModal(slot)}
+                        >
+                          <Text style={[styles.assignBtnText, { color: colors.text }]}>
+                            {hasMusician ? 'Swap' : '+ Assign'}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.assignBtn, { borderColor: '#fca5a5', paddingHorizontal: 8 }]}
+                          onPress={() => {
+                            Alert.alert(
+                              'Remove Cancelled Role',
+                              `Remove "${slot.positionName}" from this service?`,
+                              [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                  text: 'Remove',
+                                  style: 'destructive',
+                                  onPress: async () => {
+                                    try {
+                                      await api.removeServicePosition(service.id, slot.positionId);
+                                      await fetchServiceData(false);
+                                    } catch (err) {
+                                      Alert.alert('Error', err.message || 'Failed to remove role');
+                                    }
+                                  },
+                                },
+                              ]
+                            );
+                          }}
+                        >
+                          <Ionicons name="trash-outline" size={14} color="#ef4444" />
+                        </TouchableOpacity>
+                      </View>
                     )}
                   </View>
                 </View>
