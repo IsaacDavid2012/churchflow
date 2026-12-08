@@ -1,3 +1,4 @@
+const env = require('./config/env');
 const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
@@ -20,6 +21,8 @@ const serviceTypesRoutes = require('./routes/serviceTypes');
 const communityRoutes = require('./routes/community');
 const songbookRoutes = require('./routes/songbook');
 const feedRoutes = require('./routes/feed');
+const whatsappRoutes = require('./routes/whatsapp');
+const approvalsRoutes = require('./routes/approvals');
 const { startDeadlineMonitor } = require('./services/cronService');
 
 const app = express();
@@ -29,6 +32,14 @@ const PORT = process.env.PORT || 3000;
 app.set('trust proxy', 1);
 app.set('etag', false);
 
+
+// Security headers middleware
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 // CORS configuration (allow environment specified origin, church domains, and local dev)
 const allowedOrigins = process.env.CORS_ORIGIN 
@@ -41,7 +52,7 @@ app.use(cors({
     if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
-    return callback(null, true); // Permissive fallback for church subdomains while maintaining headers
+    return callback(null, false);
   },
   credentials: true,
 }));
@@ -79,14 +90,31 @@ app.get('/health', (req, res) => {
   });
 });
 
+// In production, serve React frontend build for /app and SPA routes
+const frontendDist = path.join(__dirname, '../../frontend/dist');
+
 // Marketing page as main root route (https://serve.creativeclicks.art/)
-app.get(['/', '/landing', '/about'], (req, res) => {
+// Native mobile apps and /app requests always bypass marketing and go straight to the app
+app.get(['/', '/landing', '/about', '/app'], (req, res, next) => {
+  const userAgent = req.headers['user-agent'] || '';
+  const isMobileApp = 
+    req.path === '/app' || 
+    req.query.platform === 'ios' || 
+    req.query.platform === 'android' || 
+    req.query.app === '1' || 
+    userAgent.includes('ChurchFlow') ||
+    userAgent.includes('StageChart') ||
+    req.headers['x-requested-with'] === 'art.creativeclicks.churchflow';
+
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+
+  if (isMobileApp || req.path === '/app') {
+    return res.sendFile(path.join(frontendDist, 'index.html'));
+  }
+
   res.sendFile(path.join(__dirname, '../public/landing.html'));
 });
-
-// Dedicated clean Live Player HTML route for mobile apps and embeds (prevents YouTube Error 153)
-app.get(['/live-player/:videoId', '/player/:videoId', '/api/live-player/:videoId'], (req, res) => {
+app.get(['/live-player/:videoId', '/player/:videoId', '/api/live-player/:videoId', '/api/player/:videoId'], (req, res) => {
   const rawId = req.params.videoId || '';
   const videoId = rawId.replace(/[^a-zA-Z0-9_-]/g, '');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -121,13 +149,26 @@ app.get(['/live-player/:videoId', '/player/:videoId', '/api/live-player/:videoId
 </html>`);
 });
 
+// Explicit MP4 video tour route with HTTP 206 Byte-Range streaming support
+app.get('/ChurchFlow_vs.mp4', (req, res) => {
+  const publicVideoPath = path.join(__dirname, '../public/ChurchFlow_vs.mp4');
+  const rootVideoPath = path.join(__dirname, '../../ChurchFlow_vs.mp4');
+  const fs = require('fs');
+  const videoPath = fs.existsSync(publicVideoPath) ? publicVideoPath : rootVideoPath;
+
+  res.setHeader('Content-Type', 'video/mp4');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(videoPath, { acceptRanges: true, cacheControl: false });
+});
+
 // Explicit APK download route with strict no-cache headers
-app.get(['/churchflow.apk', '/churchflow-latest.apk', '/servesync.apk'], (req, res) => {
+app.get(['/churchflow.apk', '/churchflow-latest.apk', '/churchflow-v1.3.0.apk', '/churchflow-v1.4.0.apk', '/servesync.apk'], (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="ChurchFlow-v1.2.0.apk"');
+  res.setHeader('Content-Disposition', 'attachment; filename="ChurchFlow-v1.4.0.apk"');
   res.sendFile(path.join(__dirname, '../public/churchflow.apk'));
 });
 
@@ -144,12 +185,22 @@ app.get(['/join', '/volunteer-join', '/register-member'], (req, res) => {
 // Serve public static assets (with index: false so index.html never overrides /)
 app.use(express.static(path.join(__dirname, '../public'), {
   index: false,
-  etag: false,
-  lastModified: false,
-  setHeaders: (res) => {
+  etag: true,
+  lastModified: true,
+  acceptRanges: true,
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.mp4')) {
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
+    if (filePath.includes(path.join('public', 'uploads'))) {
+      res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
   }
 }));
 
@@ -176,9 +227,8 @@ app.use('/api/service-types', serviceTypesRoutes);
 app.use('/api/community', communityRoutes);
 app.use('/api/songbook', songbookRoutes);
 app.use('/api/feed', feedRoutes);
-
-// In production, serve React frontend build for /app and SPA routes
-const frontendDist = path.join(__dirname, '../../frontend/dist');
+app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/approvals', approvalsRoutes);
 
 // Serve hashed static assets with caching, but never index.html on root
 app.use(express.static(frontendDist, {
@@ -218,7 +268,8 @@ app.get('*', (req, res, next) => {
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err);
-  res.status(500).json({ error: err.message || 'Internal Server Error' });
+  const message = process.env.NODE_ENV === 'production' ? 'Internal Server Error' : (err.message || 'Internal Server Error');
+  res.status(500).json({ error: message });
 });
 
 if (process.env.NODE_ENV !== 'test') {

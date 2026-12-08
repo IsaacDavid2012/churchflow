@@ -1,8 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { ROLES, hasRole } = require('../../../shared/roles');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'servesync_jwt_super_secret_key_2026';
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'servesync_jwt_refresh_secret_key_2026';
+const { JWT_SECRET, JWT_REFRESH_SECRET } = require('../config/env');
 
 const ACCESS_TOKEN_EXPIRY = '30d';
 const REFRESH_TOKEN_EXPIRY = '90d';
@@ -58,6 +56,9 @@ function authMiddleware(req, res, next) {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded.id || decoded.type === 'avail_claim' || decoded.tokenType === 'refresh') {
+      return res.status(401).json({ error: 'Unauthorized: Invalid session token' });
+    }
     if (decoded.status === 'disabled') {
       return res.status(403).json({ error: 'Account is disabled. Please contact an administrator.' });
     }

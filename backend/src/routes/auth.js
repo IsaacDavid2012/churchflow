@@ -197,7 +197,7 @@ router.post('/register', async (req, res) => {
         return res.status(401).json({ error: 'Unauthorized: Admin authentication required to register new users' });
       }
       try {
-        const decoded = jwt.verify(authHeader.split(' ')[1], process.env.JWT_SECRET || 'servesync_jwt_super_secret_key_2026');
+        const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET, { algorithms: ['HS256'] });
         if (decoded.role !== ROLES.ADMIN && decoded.role !== ROLES.PASTOR) {
           return res.status(403).json({ error: 'Forbidden: Only Admin or Pastor can create users' });
         }

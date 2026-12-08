@@ -16,10 +16,11 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       DB_USER: ${DB_USER:-servesync}
-      DB_PASSWORD: ${DB_PASSWORD:-servesync_secret}
+      DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME:-servesync}
-      JWT_SECRET: ${JWT_SECRET:-servesync_jwt_production_secret_key_change_me}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-servesync_jwt_refresh_secret_key_change_me}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      WA_INTERNAL_TOKEN: ${WA_INTERNAL_TOKEN}
       FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
@@ -34,7 +35,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${DB_USER:-servesync}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-servesync_secret}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-servesync}
     volumes:
       - servesync_pgdata:/var/lib/postgresql/data
