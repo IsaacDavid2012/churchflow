@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../config/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const { ROLES, normalizeRole, hasRole } = require('../../../shared/roles');
+const { serializeMusician } = require('../utils/piiSerializer');
 
 router.use(authMiddleware);
 
@@ -61,6 +62,7 @@ router.get('/', async (req, res) => {
     let query = `
       SELECT 
         m.id,
+        m.user_id,
         m.name,
         m.email,
         m.phone,
@@ -116,12 +118,12 @@ router.get('/', async (req, res) => {
     }
 
     query += `
-      GROUP BY m.id, m.name, m.email, m.phone, m.roles, m.ministry, m.status, m.household_id, m.household_role, m.birthday, m.gender, m.address, m.notes, m.active, m.created_at, h.name, u.role, m.role
+      GROUP BY m.id, m.user_id, m.name, m.email, m.phone, m.roles, m.ministry, m.status, m.household_id, m.household_role, m.birthday, m.gender, m.address, m.notes, m.active, m.created_at, h.name, u.role, m.role
       ORDER BY m.name ASC
     `;
 
     const result = await db.query(query, params);
-    res.json(result.rows);
+    res.json(result.rows.map((r) => serializeMusician(r, req.user)));
   } catch (err) {
     console.error('Fetch musicians error:', err);
     res.status(500).json({ error: 'Failed to fetch people directory' });

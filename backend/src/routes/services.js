@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../config/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const { ROLES, hasRole } = require('../../../shared/roles');
+const { serializeMusician } = require('../utils/piiSerializer');
 const whatsappService = require('../services/whatsappService');
 const analyticsService = require('../services/analyticsService');
 const templateService = require('../services/templateService');
@@ -945,7 +946,7 @@ router.get('/:id/candidates/:positionId', async (req, res) => {
 
     res.json({
       position: pos,
-      candidates,
+      candidates: candidates.map((c) => serializeMusician(c, req.user)),
     });
   } catch (err) {
     console.error('Candidate fetch error:', err);
