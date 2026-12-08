@@ -326,18 +326,31 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// DELETE /api/musicians/:id (Admin and Pastor only - Managers and Members cannot delete members)
-router.delete('/:id', requireRole([ROLES.ADMIN, ROLES.PASTOR]), async (req, res) => {
+// DELETE /api/musicians/:id (Admin ONLY - Pastors, Managers, and Members cannot remove members)
+router.delete('/:id', requireRole(ROLES.ADMIN), async (req, res) => {
   const { id } = req.params;
   try {
+    // 1. Fetch ministries the musician is enrolled in
+    const minRes = await db.query('SELECT ministry_id FROM ministry_members WHERE musician_id = $1', [id]);
+
+    // 2. Deactivate the musician, clear active roles & reset ministry to 'None'
     const result = await db.query(
-      'UPDATE musicians SET active = false, updated_at = NOW() WHERE id = $1 RETURNING *',
+      "UPDATE musicians SET active = false, roles = '{}', ministry = 'None', updated_at = NOW() WHERE id = $1 RETURNING *",
       [id]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Person not found' });
     }
-    res.json({ message: 'Person deactivated successfully', musician: result.rows[0] });
+
+    // 3. Delete from ministry_members so they NEVER exist in any ministry hub
+    await db.query('DELETE FROM ministry_members WHERE musician_id = $1', [id]);
+
+    // 4. Update member counts for all affected ministries
+    for (const row of minRes.rows) {
+      await updateMinistryMemberCount(row.ministry_id);
+    }
+
+    res.json({ message: 'Member removed successfully', musician: result.rows[0] });
   } catch (err) {
     console.error('Delete person error:', err);
     res.status(500).json({ error: 'Failed to delete person' });
@@ -482,5 +495,66 @@ async function updateMinistryMemberCount(groupId) {
     console.error('Failed to update ministry member count:', e);
   }
 }
+
+// Blackout Dates & Recurring Unavailability
+const blackoutService = require('../services/blackoutService');
+
+async function canAccessMusicianBlackout(req, targetMusicianId) {
+  if (hasRole(req.user?.role, [ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER])) {
+    return true;
+  }
+  const mRes = await db.query('SELECT user_id FROM musicians WHERE id = $1 LIMIT 1', [targetMusicianId]);
+  if (mRes.rows.length > 0 && mRes.rows[0].user_id && String(mRes.rows[0].user_id) === String(req.user?.id)) {
+    return true;
+  }
+  return false;
+}
+
+router.get('/:id/blackouts', async (req, res) => {
+  try {
+    if (!(await canAccessMusicianBlackout(req, req.params.id))) {
+      return res.status(403).json({ error: 'Forbidden: You can only view your own blackout dates' });
+    }
+    const blackouts = await blackoutService.listBlackoutsForMusician(db, req.params.id);
+    res.json({ blackouts });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load blackout dates' });
+  }
+});
+
+router.post('/:id/blackouts', async (req, res) => {
+  try {
+    if (!(await canAccessMusicianBlackout(req, req.params.id))) {
+      return res.status(403).json({ error: 'Forbidden: You can only manage your own blackout dates' });
+    }
+    const { start_date, end_date, recurrence_rule = 'none', reason = '' } = req.body || {};
+    if (!start_date) {
+      return res.status(400).json({ error: 'start_date is required' });
+    }
+    const blackout = await blackoutService.addBlackout(db, {
+      musicianId: req.params.id,
+      startDate: start_date,
+      endDate: end_date || start_date,
+      recurrenceRule: recurrence_rule,
+      reason,
+    });
+    res.status(201).json({ success: true, blackout });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to save blackout date' });
+  }
+});
+
+router.delete('/:id/blackouts/:blackoutId', async (req, res) => {
+  try {
+    if (!(await canAccessMusicianBlackout(req, req.params.id))) {
+      return res.status(403).json({ error: 'Forbidden: You can only delete your own blackout dates' });
+    }
+    const removed = await blackoutService.removeBlackout(db, req.params.blackoutId, req.params.id);
+    if (!removed) return res.status(404).json({ error: 'Blackout date not found' });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to remove blackout date' });
+  }
+});
 
 module.exports = router;

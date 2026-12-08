@@ -573,6 +573,18 @@ CREATE TABLE IF NOT EXISTS service_type_templates (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 6. Verified WhatsApp Identities (replaces hardcoded LID maps)
+CREATE TABLE IF NOT EXISTS wa_identities (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    musician_id UUID REFERENCES musicians(id) ON DELETE CASCADE,
+    phone_e164 VARCHAR(50) UNIQUE,
+    wa_lid VARCHAR(100) UNIQUE,
+    is_whatsapp_hub_admin BOOLEAN DEFAULT false,
+    verified BOOLEAN DEFAULT true,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 
 
 

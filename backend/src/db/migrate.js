@@ -68,6 +68,16 @@ async function runMigrations() {
           ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS undone_at TIMESTAMPTZ;
           ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS undone_by VARCHAR(255);
         END IF;
+        CREATE TABLE IF NOT EXISTS wa_identities (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+          musician_id UUID REFERENCES musicians(id) ON DELETE CASCADE,
+          phone_e164 VARCHAR(50) UNIQUE,
+          wa_lid VARCHAR(100) UNIQUE,
+          is_whatsapp_hub_admin BOOLEAN DEFAULT false,
+          verified BOOLEAN DEFAULT true,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );
 
         IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'musicians') THEN
           ALTER TABLE musicians ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL;

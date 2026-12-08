@@ -1,0 +1,16 @@
+{
+  "GET /api/approvals": { "admin": 200, "pastor": 403, "manager": 403, "leader": 403, "member": 403, "anon": 401 },
+  "POST /api/approvals/:id/approve": { "admin": 404, "pastor": 403, "manager": 403, "leader": 403, "member": 403, "anon": 401 },
+  "POST /api/approvals/:id/reject": { "admin": 404, "pastor": 403, "manager": 403, "leader": 403, "member": 403, "anon": 401 },
+  "GET /api/approvals/audit": { "admin": 200, "pastor": 403, "manager": 403, "leader": 403, "member": 403, "anon": 401 },
+  "POST /api/approvals/audit/:logId/undo": { "admin": 404, "pastor": 403, "manager": 403, "leader": 403, "member": 403, "anon": 401 },
+  "GET /api/musicians/:id/blackouts": { "admin": 200, "pastor": 200, "manager": 200, "leader": 200, "member": "own_only", "anon": 401 },
+  "POST /api/musicians/:id/blackouts": { "admin": 201, "pastor": 201, "manager": 201, "leader": 201, "member": "own_only", "anon": 401 },
+  "DELETE /api/musicians/:id/blackouts/:blackoutId": { "admin": 404, "pastor": 404, "manager": 404, "leader": 404, "member": "own_only", "anon": 401 },
+  "POST /api/songbook/songs/:id/practice-tracks": { "admin": 201, "pastor": 201, "manager": 201, "leader": 201, "member": 403, "anon": 401 },
+  "DELETE /api/songbook/songs/:id/practice-tracks/:trackId": { "admin": 404, "pastor": 404, "manager": 404, "leader": 404, "member": 403, "anon": 401 },
+  "POST /api/services/:id/swaps": { "admin": 400, "pastor": 400, "manager": 400, "leader": 400, "member": "own_only", "anon": 401 },
+  "POST /api/services/swaps/:swapId/respond": { "admin": 404, "pastor": 404, "manager": 404, "leader": 404, "member": "own_only", "anon": 401 },
+  "POST /api/services/:id/rehearsal/attendance": { "admin": 400, "pastor": 400, "manager": 400, "leader": 400, "member": "own_only", "anon": 401 },
+  "DELETE /api/services/:id/positions/:positionId": { "admin": 404, "pastor": 404, "manager": 404, "leader": 404, "member": 403, "anon": 401 }
+}

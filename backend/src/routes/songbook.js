@@ -5,9 +5,17 @@ const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 const db = require('../config/db');
 const songbookService = require('../services/songbookService');
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, requireRole } = require('../middleware/auth');
 const { createSbpZipArchive, parseSbpBuffer } = require('../utils/sbpZip');
 const { buildPrintableBookletHtml } = require('../utils/chordProHtml');
+const {
+  generateMasterSetlistPro,
+  generateProPlaylist,
+  generateProFile,
+  chordproToSections,
+} = require('../utils/proGenerator');
+const { searchYouTube } = require('../services/youtubeSearchService');
+const propresenterWifiService = require('../services/propresenterWifiService');
 const { ROLES, normalizeRole, hasRole } = require('../../../shared/roles');
 
 const uploadsDir = path.join(__dirname, '../../public/uploads');
@@ -106,6 +114,179 @@ router.post('/songs/:id/copy', async (req, res, next) => {
   }
 });
 
+// GET /api/songbook/songs/:id/history — Get play history for a song
+router.get('/songs/:id/history', async (req, res, next) => {
+  try {
+    const history = await songbookService.getSongHistory(req.user, req.params.id);
+    res.json(history);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/songbook/songs/:id/history — Log a manual play / "Mark Sung Today"
+router.post('/songs/:id/history', async (req, res, next) => {
+  try {
+    const result = await songbookService.addSongHistory(req.user, req.params.id, req.body);
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/songbook/songs/:id/youtube-url — Save original song YouTube reference link
+router.put('/songs/:id/youtube-url', async (req, res, next) => {
+  try {
+    const { youtubeUrl } = req.body || {};
+    const result = await songbookService.updateSongYoutubeUrl(req.user, req.params.id, youtubeUrl);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/songbook/songs/:id/youtube-search — Search YouTube for song matches
+router.get('/songs/:id/youtube-search', async (req, res, next) => {
+  try {
+    const song = await songbookService.getSongById(req.user, req.params.id);
+    const query = req.query.query || `${song.title || ''} ${song.artist || ''}`.trim();
+
+    const profileRes = await db.query('SELECT youtube_api_key FROM church_profile LIMIT 1');
+    const apiKey = profileRes.rows[0]?.youtube_api_key || null;
+
+    const results = await searchYouTube(query, apiKey);
+    res.json({
+      query,
+      songId: song.id,
+      currentYoutubeUrl: song.youtubeUrl || '',
+      results,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/songbook/propresenter/config — Get ProPresenter Wi-Fi settings
+router.get('/propresenter/config', async (req, res, next) => {
+  try {
+    const profileRes = await db.query(`
+      SELECT propresenter_host, propresenter_port, propresenter_bridge_port, propresenter_mode, propresenter_target_os, propresenter_token
+      FROM church_profile LIMIT 1
+    `);
+    const cfg = profileRes.rows[0] || {
+      propresenter_host: '192.168.1.50',
+      propresenter_port: 1025,
+      propresenter_bridge_port: 5055,
+      propresenter_mode: 'auto',
+      propresenter_target_os: 'mac',
+      propresenter_token: '',
+    };
+    res.json(cfg);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/songbook/propresenter/config — Update ProPresenter Wi-Fi settings
+router.post('/propresenter/config', async (req, res, next) => {
+  try {
+    const {
+      propresenter_host = '192.168.1.50',
+      propresenter_port = 1025,
+      propresenter_bridge_port = 5055,
+      propresenter_mode = 'auto',
+      propresenter_target_os = 'mac',
+      propresenter_token = '',
+    } = req.body || {};
+
+    await db.query(`
+      UPDATE church_profile SET
+        propresenter_host = $1,
+        propresenter_port = $2,
+        propresenter_bridge_port = $3,
+        propresenter_mode = $4,
+        propresenter_target_os = $5,
+        propresenter_token = $6,
+        updated_at = NOW()
+    `, [propresenter_host, propresenter_port, propresenter_bridge_port, propresenter_mode, propresenter_target_os, propresenter_token]);
+
+    res.json({ ok: true, message: 'ProPresenter Wi-Fi configuration saved' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/songbook/propresenter/test — Test connectivity to booth ProPresenter
+router.post('/propresenter/test', async (req, res, next) => {
+  try {
+    const {
+      host = '192.168.1.50',
+      port = 1025,
+      bridgePort = 5055,
+      token = null,
+    } = req.body || {};
+
+    const testRes = await propresenterWifiService.testConnection({
+      host,
+      port: parseInt(port, 10) || 1025,
+      bridgePort: parseInt(bridgePort, 10) || 5055,
+      token,
+    });
+    res.json(testRes);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ALL /api/songbook/propresenter/discover — Scan local Wi-Fi for open ProPresenter instances & Companion Bridges
+router.all('/propresenter/discover', async (req, res, next) => {
+  try {
+    const subnet = req.query?.subnet || req.body?.subnet || null;
+    const timeoutMs = parseInt(req.query?.timeout || req.body?.timeout || '1200', 10);
+    const result = await propresenterWifiService.discoverDevices({ subnet, timeoutMs });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/songbook/setlists/:id/push-propresenter — Direct push setlist to ProPresenter via Wi-Fi
+router.post('/setlists/:id/push-propresenter', async (req, res, next) => {
+  try {
+    const setlist = await songbookService.getSetlistById(req.user, req.params.id);
+    if (!setlist) {
+      return res.status(404).json({ error: 'Setlist not found' });
+    }
+
+    const profileRes = await db.query(`
+      SELECT propresenter_host, propresenter_port, propresenter_bridge_port, propresenter_mode, propresenter_target_os, propresenter_token
+      FROM church_profile LIMIT 1
+    `);
+    const cfg = profileRes.rows[0] || {};
+
+    const host = req.body?.host || cfg.propresenter_host || '192.168.1.50';
+    const port = parseInt(req.body?.port || cfg.propresenter_port || 1025, 10);
+    const bridgePort = parseInt(req.body?.bridgePort || cfg.propresenter_bridge_port || 5055, 10);
+    const mode = req.body?.mode || cfg.propresenter_mode || 'auto';
+    const targetOs = req.body?.targetOs || cfg.propresenter_target_os || 'mac';
+    const token = req.body?.token !== undefined ? req.body.token : (cfg.propresenter_token || null);
+
+    const result = await propresenterWifiService.pushSetlist({
+      setlist,
+      host,
+      port,
+      bridgePort,
+      mode,
+      targetOs,
+      token,
+    });
+
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/songbook/setlists — List setlists
 router.get('/setlists', async (req, res, next) => {
   try {
@@ -152,7 +333,8 @@ router.delete('/setlists/:id', async (req, res, next) => {
 router.post('/backup/parse', async (req, res, next) => {
   try {
     const { fileBase64, data, fileName = 'Imported_Setlist.sbp' } = req.body || {};
-    const inputBase64 = fileBase64 || (typeof data === 'string' && data.length > 50 ? data : null);
+    const rawBase64 = fileBase64 || (typeof data === 'string' && data.length > 50 ? data : null);
+    const inputBase64 = typeof rawBase64 === 'string' ? rawBase64.replace(/^data:[^;]+;base64,/, '').trim() : null;
 
     if (inputBase64) {
       try {
@@ -188,6 +370,54 @@ router.post('/backup/import', async (req, res, next) => {
   try {
     const result = await songbookService.importBackup(req.user, req.body);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/songbook/setlists/:id/export/propresenter — Export a setlist as a native ProPresenter 7 Playlist (.proPlaylist)
+router.get(['/setlists/:id/export/propresenter', '/setlists/:id/export/proplaylist'], async (req, res, next) => {
+  try {
+    const setlist = await songbookService.getSetlistById(req.user, req.params.id);
+    if (!setlist) {
+      return res.status(404).json({ error: 'Setlist not found' });
+    }
+
+    const songs = Array.isArray(setlist.songs) ? setlist.songs : [];
+    const asSinglePresentation = req.query.format === 'presentation' || req.query.type === 'single';
+
+    const proBuffer = asSinglePresentation
+      ? generateMasterSetlistPro(setlist.name || 'Worship_Set', songs, { linesPerSlide: 2 })
+      : generateProPlaylist(setlist.name || 'Worship_Set', songs, { linesPerSlide: 2 });
+
+    const ext = asSinglePresentation ? 'pro' : 'proPlaylist';
+    const cleanFilename = `${(setlist.name || 'Worship_Set').replace(/[/\\?%*:|"<>]/g, '_')}.${ext}`;
+    res.setHeader('Content-Disposition', `attachment; filename="${cleanFilename}"`);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', proBuffer.length);
+    res.end(proBuffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/songbook/songs/:id/export/propresenter — Export a single song as ProPresenter 7 (.pro) presentation
+router.get('/songs/:id/export/propresenter', async (req, res, next) => {
+  try {
+    const song = await songbookService.getSongById(req.user, req.params.id);
+    if (!song) {
+      return res.status(404).json({ error: 'Song not found' });
+    }
+
+    const sections = chordproToSections(song.content || '', 2);
+    const title = song.artist ? `${song.title} - ${song.artist}` : (song.title || 'Untitled Song');
+    const proBuffer = generateProFile(title, sections, { includeBlankEnds: true });
+
+    const cleanFilename = `${(song.title || 'Song').replace(/[/\\?%*:|"<>]/g, '_')}.pro`;
+    res.setHeader('Content-Disposition', `attachment; filename="${cleanFilename}"`);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', proBuffer.length);
+    res.end(proBuffer);
   } catch (err) {
     next(err);
   }
@@ -255,6 +485,7 @@ router.get('/setlists/:id/export/pdf', async (req, res, next) => {
       title: setlist.name || 'Worship Setlist',
       date: new Date().toLocaleDateString('en-MY', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
       songs,
+      songKeyOverrides: setlist.songKeyOverrides || {},
     });
 
     if (req.query.format === 'html') {
@@ -404,6 +635,7 @@ router.post('/share-to-ministry', async (req, res, next) => {
         title: baseTitle,
         date: new Date().toLocaleDateString('en-MY', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
         songs,
+        songKeyOverrides: setlist ? (setlist.songKeyOverrides || {}) : {},
       });
       const diskFileName = `${uuidv4()}-${cleanBaseName}.html`;
       const targetPath = path.join(uploadsDir, diskFileName);
@@ -413,6 +645,20 @@ router.post('/share-to-ministry', async (req, res, next) => {
       mediaType = 'pdf';
       mediaName = `${baseTitle} - Lead Sheet.pdf`;
       mediaSize = Buffer.byteLength(bookletHtml, 'utf8');
+    } else if (format === 'pro' || format === 'propresenter' || format === 'proplaylist') {
+      const isPlaylist = Boolean(setlist);
+      const proBuffer = isPlaylist
+        ? generateProPlaylist(baseTitle, songs, { linesPerSlide: 2 })
+        : generateProFile(baseTitle, chordproToSections(songs[0]?.content || '', 2), { includeBlankEnds: true });
+      const ext = isPlaylist ? 'proPlaylist' : 'pro';
+      const diskFileName = `${uuidv4()}-${cleanBaseName}.${ext}`;
+      const targetPath = path.join(uploadsDir, diskFileName);
+      await fs.promises.writeFile(targetPath, proBuffer);
+
+      mediaUrl = `/uploads/${diskFileName}`;
+      mediaType = ext;
+      mediaName = `${baseTitle}.${ext}`;
+      mediaSize = proBuffer.length;
     } else {
       // Default to authentic .sbp ZIP Archive
       const zipBuffer = createSbpZipArchive({
@@ -489,6 +735,62 @@ router.post('/share-to-ministry', async (req, res, next) => {
       media_size: mediaSize,
       post: createdRecord,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const analyticsService = require('../services/analyticsService');
+
+// GET /api/songbook/analytics — Most-played songs & keys used
+router.get('/analytics', async (req, res, next) => {
+  try {
+    const data = await analyticsService.getSongAnalytics(db);
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Practice Mode: Audio Stems / Click / Reference Tracks + BPM & Capo
+router.get('/songs/:id/practice-tracks', async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `SELECT * FROM song_practice_tracks WHERE song_id = $1 ORDER BY created_at DESC`,
+      [req.params.id]
+    );
+    res.json({ tracks: result.rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/songs/:id/practice-tracks', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res, next) => {
+  try {
+    const { title, track_type = 'reference', audio_url, bpm = null, capo = 0 } = req.body || {};
+    if (!title || !audio_url) {
+      return res.status(400).json({ error: 'title and audio_url are required' });
+    }
+    const result = await db.query(
+      `INSERT INTO song_practice_tracks (song_id, title, track_type, audio_url, bpm, capo, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING *`,
+      [req.params.id, title.trim(), track_type, audio_url.trim(), bpm ? parseInt(bpm, 10) : null, parseInt(capo, 10) || 0, req.user?.name || 'Member']
+    );
+    res.status(201).json({ success: true, track: result.rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/songs/:id/practice-tracks/:trackId', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res, next) => {
+  try {
+    const result = await db.query(
+      `DELETE FROM song_practice_tracks WHERE id = $1 AND song_id = $2 RETURNING id`,
+      [req.params.trackId, req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Practice track not found' });
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }

@@ -48,37 +48,36 @@ function verifyGatewayToken(req, res, next) {
   next();
 }
 
-const KNOWN_LID_MAP = {
-  '8353845620953@lid': '60176001484',
-  '8353845620953': '60176001484',
-  '106464219791432@lid': '60362054391',
-  '106464219791432': '60362054391',
-  '199746060853481@lid': '60123091484',
-  '199746060853481': '60123091484',
-  '135948650164227@lid': '60163151671',
-  '135948650164227': '60163151671',
-};
-
 /**
- * Match a raw phone number, JID, or @lid against the `musicians` directory.
- * Compares normalized digits, known LID mappings, and contact name.
+ * Match a raw phone number, JID, or @lid against `wa_identities` and `musicians`.
+ * Compares normalized digits, DB-stored @lid mappings, and contact name.
  */
 async function matchMusicianByPhone(dbClient, rawPhoneOrJid, contactName = null, chatJid = null) {
   let lookupStr = String(rawPhoneOrJid || '').trim().toLowerCase();
   const jidLower = String(chatJid || lookupStr).trim().toLowerCase();
 
-  if (KNOWN_LID_MAP[jidLower]) {
-    lookupStr = KNOWN_LID_MAP[jidLower];
-  } else if (KNOWN_LID_MAP[lookupStr]) {
-    lookupStr = KNOWN_LID_MAP[lookupStr];
-  }
+  // 1. Check DB-backed wa_identities table (replaces hardcoded KNOWN_LID_MAP)
+  try {
+    const waRes = await dbClient.query(
+      `SELECT m.id, m.name, m.phone, m.email, m.roles, m.ministry, m.status, m.role, m.user_id, wi.phone_e164
+       FROM wa_identities wi
+       JOIN musicians m ON m.id = wi.musician_id
+       WHERE m.active = true AND wi.verified = true
+         AND (LOWER(wi.wa_lid) = $1 OR LOWER(wi.wa_lid) = $2 OR wi.phone_e164 = $3)
+       LIMIT 1`,
+      [jidLower, lookupStr, whatsappService.normalizePhoneDigits(lookupStr)]
+    );
+    if (waRes.rows.length > 0) {
+      return waRes.rows[0];
+    }
+  } catch (_) {}
 
   const isLid = lookupStr.endsWith('@lid') || (jidLower.endsWith('@lid') && lookupStr === jidLower.split('@')[0]);
   const targetDigits = isLid ? '' : whatsappService.normalizePhoneDigits(lookupStr);
   const targetTail = targetDigits.length >= 8 ? targetDigits.slice(-8) : '';
 
   const res = await dbClient.query(
-    "SELECT id, name, phone, email, roles, ministry, status, role FROM musicians WHERE active = true ORDER BY created_at ASC"
+    'SELECT id, name, phone, email, roles, ministry, status, role, user_id FROM musicians WHERE active = true ORDER BY created_at ASC'
   );
 
   // 1. Direct phone digit / tail match
@@ -341,8 +340,16 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
   if (musician && !is_group) {
     const upper = trimmedBody.toUpperCase();
 
-    // A) Admin APPROVE / REJECT via WhatsApp
-    if ((upper === 'APPROVE' || upper === 'REJECT') && String(musician.role || '').toLowerCase() === 'admin') {
+    // A) Admin APPROVE / REJECT via WhatsApp (verified against linked users.role === 'admin' in DB)
+    let isDbAdmin = String(musician.role || '').toLowerCase() === 'admin';
+    if (!isDbAdmin && musician.user_id) {
+      try {
+        const uRes = await dbClient.query('SELECT role, status FROM users WHERE id = $1 LIMIT 1', [musician.user_id]);
+        isDbAdmin = uRes.rows[0]?.status === 'active' && String(uRes.rows[0]?.role || '').toLowerCase() === 'admin';
+      } catch (_) {}
+    }
+
+    if ((upper === 'APPROVE' || upper === 'REJECT') && isDbAdmin) {
       const pending = await approvalService.listApprovals(dbClient, 'pending');
       if (pending.length === 0) {
         return { handled: true, featureCommand: 'approval', autoReply: '✅ No pending actions waiting for Admin approval.' };
