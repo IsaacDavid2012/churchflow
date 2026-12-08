@@ -177,11 +177,92 @@ router.post('/:id/rehearsal/attendance', async (req, res) => {
   }
 });
 
-// GET /api/services - List all services
+// GET /api/services - List services (pre-aggregated CTEs, optional ?limit, ?offset, ?from_date, ?to_date, X-Total-Count)
 router.get('/', async (req, res) => {
   try {
+    const { limit, offset, from_date, to_date } = req.query;
+    const params = [];
+    const whereClauses = [];
+
+    if (from_date) {
+      params.push(from_date);
+      whereClauses.push(`s.service_date >= $${params.length}`);
+    }
+    if (to_date) {
+      params.push(to_date);
+      whereClauses.push(`s.service_date <= $${params.length}`);
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const countRes = await db.query(`SELECT COUNT(*) FROM services s ${whereSql}`, params);
+    const totalCount = parseInt(countRes.rows[0]?.count || '0', 10);
+    res.setHeader('X-Total-Count', String(totalCount));
+
+    const resolvedLimit = limit !== undefined ? Math.min(500, Math.max(1, parseInt(limit, 10) || 50)) : 50;
+    const resolvedOffset = offset !== undefined ? Math.max(0, parseInt(offset, 10) || 0) : 0;
+
+    params.push(resolvedLimit, resolvedOffset);
+    const limitParam = `$${params.length - 1}`;
+    const offsetParam = `$${params.length}`;
+
     const query = `
-      SELECT 
+      WITH paged_services AS (
+        SELECT s.*
+        FROM services s
+        ${whereSql}
+        ORDER BY s.service_date DESC
+        LIMIT ${limitParam} OFFSET ${offsetParam}
+      ),
+      plan_counts AS (
+        SELECT spi.service_id, COUNT(*) AS cnt
+        FROM service_plan_items spi
+        JOIN paged_services ps ON ps.id = spi.service_id
+        WHERE spi.item_type != 'song'
+        GROUP BY spi.service_id
+      ),
+      avail_counts AS (
+        SELECT a.service_id,
+               COUNT(*) FILTER (WHERE a.status = 'available') AS available_count,
+               COUNT(*) FILTER (WHERE a.status = 'declined') AS declined_count
+        FROM availability a
+        JOIN paged_services ps ON ps.id = a.service_id
+        GROUP BY a.service_id
+      ),
+      assign_stats AS (
+        SELECT asg.service_id,
+               COUNT(*) FILTER (
+                 WHERE asg.musician_id IS NOT NULL AND asg.status = 'confirmed'
+                   AND (ps.position_ids IS NULL OR asg.position_id = ANY(ps.position_ids))
+               ) AS confirmed_assignments_count,
+               COUNT(*) FILTER (
+                 WHERE asg.musician_id IS NOT NULL
+                   AND (ps.position_ids IS NULL OR asg.position_id = ANY(ps.position_ids))
+               ) AS total_assignments_count,
+               COALESCE(
+                 json_agg(
+                   json_build_object(
+                     'positionName', pt.name,
+                     'primary', json_build_object('name', m_asg.name)
+                   )
+                   ORDER BY pt.sort_order ASC, pt.name ASC
+                 ) FILTER (
+                   WHERE asg.role_slot = 'primary'
+                     AND asg.musician_id IS NOT NULL
+                     AND asg.status != 'declined'
+                     AND (ps.position_ids IS NULL OR pt.id = ANY(ps.position_ids))
+                 ),
+                 '[]'::json
+               ) AS lineup
+        FROM assignments asg
+        JOIN paged_services ps ON ps.id = asg.service_id
+        JOIN positions_template pt ON pt.id = asg.position_id
+        LEFT JOIN musicians m_asg ON m_asg.id = asg.musician_id
+        GROUP BY asg.service_id
+      ),
+      total_pos AS (
+        SELECT COUNT(*) AS cnt FROM positions_template
+      )
+      SELECT
         s.id,
         s.service_date::text AS service_date,
         s.service_time,
@@ -198,42 +279,26 @@ router.get('/', async (req, res) => {
         s.created_at,
         s.updated_at,
         wl.name AS worship_leader_name,
-        (SELECT COUNT(*) FROM service_plan_items spi WHERE spi.service_id = s.id AND spi.item_type != 'song') AS plan_items_count,
-        (SELECT COUNT(*) FROM positions_template pt_c WHERE s.position_ids IS NULL OR pt_c.id = ANY(s.position_ids)) AS required_positions_count,
-        COALESCE(
-          (
-            SELECT json_agg(
-              json_build_object(
-                'positionName', pt.name,
-                'primary', json_build_object('name', m_asg.name)
-              )
-              ORDER BY pt.sort_order ASC, pt.name ASC
-            )
-            FROM assignments asg_l
-            JOIN positions_template pt ON pt.id = asg_l.position_id
-            JOIN musicians m_asg ON m_asg.id = asg_l.musician_id
-            WHERE asg_l.service_id = s.id
-              AND asg_l.role_slot = 'primary'
-              AND asg_l.musician_id IS NOT NULL
-              AND asg_l.status != 'declined'
-              AND (s.position_ids IS NULL OR pt.id = ANY(s.position_ids))
-          ),
-          '[]'::json
-        ) AS lineup,
-        COUNT(DISTINCT a.musician_id) FILTER (WHERE a.status = 'available') AS available_count,
-        COUNT(DISTINCT a.musician_id) FILTER (WHERE a.status = 'declined') AS declined_count,
-        COUNT(DISTINCT asg.id) FILTER (WHERE asg.musician_id IS NOT NULL AND asg.status = 'confirmed' AND (s.position_ids IS NULL OR asg.position_id = ANY(s.position_ids))) AS confirmed_assignments_count,
-        COUNT(DISTINCT asg.id) FILTER (WHERE asg.musician_id IS NOT NULL AND (s.position_ids IS NULL OR asg.position_id = ANY(s.position_ids))) AS total_assignments_count
-      FROM services s
+        COALESCE(pc.cnt, 0) AS plan_items_count,
+        CASE
+          WHEN s.position_ids IS NOT NULL THEN COALESCE(array_length(s.position_ids, 1), 0)
+          ELSE (SELECT cnt FROM total_pos)
+        END AS required_positions_count,
+        COALESCE(ast.lineup, '[]'::json) AS lineup,
+        COALESCE(av.available_count, 0) AS available_count,
+        COALESCE(av.declined_count, 0) AS declined_count,
+        COALESCE(ast.confirmed_assignments_count, 0) AS confirmed_assignments_count,
+        COALESCE(ast.total_assignments_count, 0) AS total_assignments_count
+      FROM paged_services s
       LEFT JOIN campuses c ON c.id = s.campus_id
       LEFT JOIN musicians wl ON wl.id = s.worship_leader_id
-      LEFT JOIN availability a ON a.service_id = s.id
-      LEFT JOIN assignments asg ON asg.service_id = s.id
-      GROUP BY s.id, c.name, wl.name
+      LEFT JOIN plan_counts pc ON pc.service_id = s.id
+      LEFT JOIN avail_counts av ON av.service_id = s.id
+      LEFT JOIN assign_stats ast ON ast.service_id = s.id
       ORDER BY s.service_date DESC
     `;
 
-    const result = await db.query(query);
+    const result = await db.query(query, params);
     res.json(result.rows);
   } catch (err) {
     console.error('Fetch services error:', err);
