@@ -10,6 +10,7 @@ const analyticsService = require('../services/analyticsService');
 const templateService = require('../services/templateService');
 const swapService = require('../services/swapService');
 const rehearsalService = require('../services/rehearsalService');
+const { z, uuidSchema, swapBodySchema, rehearsalBodySchema, validate } = require('../validation');
 const {
   autoShuffleService,
   manualOverrideSlot,
@@ -98,7 +99,7 @@ async function isOwnMusician(user, musicianId) {
   return Boolean(mRes.rows[0]?.user_id && String(mRes.rows[0].user_id) === String(user.id));
 }
 
-router.post('/:id/swaps', async (req, res) => {
+router.post('/:id/swaps', validate({ params: z.object({ id: uuidSchema }), body: swapBodySchema }), async (req, res) => {
   try {
     const { position_id, requester_musician_id, target_musician_id, reason = '' } = req.body || {};
     if (!(await isOwnMusician(req.user, requester_musician_id))) {
@@ -142,7 +143,7 @@ router.get('/:id/rehearsal', async (req, res) => {
   }
 });
 
-router.post('/:id/rehearsal', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
+router.post('/:id/rehearsal', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), validate({ params: z.object({ id: uuidSchema }), body: rehearsalBodySchema }), async (req, res) => {
   try {
     const { rehearsal_date, call_time, location = 'Main Sanctuary', notes = '' } = req.body || {};
     if (!rehearsal_date || !call_time) {

@@ -4,6 +4,7 @@ const db = require('../config/db');
 const { authMiddleware, requireRole } = require('../middleware/auth');
 const { ROLES, normalizeRole, hasRole } = require('../../../shared/roles');
 const { serializeMusician } = require('../utils/piiSerializer');
+const { z, uuidSchema, blackoutBodySchema, validate } = require('../validation');
 
 router.use(authMiddleware);
 
@@ -512,7 +513,7 @@ async function canAccessMusicianBlackout(req, targetMusicianId) {
   return false;
 }
 
-router.get('/:id/blackouts', async (req, res) => {
+router.get('/:id/blackouts', validate({ params: z.object({ id: uuidSchema }) }), async (req, res) => {
   try {
     if (!(await canAccessMusicianBlackout(req, req.params.id))) {
       return res.status(403).json({ error: 'Forbidden: You can only view your own blackout dates' });
@@ -524,7 +525,7 @@ router.get('/:id/blackouts', async (req, res) => {
   }
 });
 
-router.post('/:id/blackouts', async (req, res) => {
+router.post('/:id/blackouts', validate({ params: z.object({ id: uuidSchema }), body: blackoutBodySchema }), async (req, res) => {
   try {
     if (!(await canAccessMusicianBlackout(req, req.params.id))) {
       return res.status(403).json({ error: 'Forbidden: You can only manage your own blackout dates' });
@@ -546,7 +547,7 @@ router.post('/:id/blackouts', async (req, res) => {
   }
 });
 
-router.delete('/:id/blackouts/:blackoutId', async (req, res) => {
+router.delete('/:id/blackouts/:blackoutId', validate({ params: z.object({ id: uuidSchema, blackoutId: uuidSchema }) }), async (req, res) => {
   try {
     if (!(await canAccessMusicianBlackout(req, req.params.id))) {
       return res.status(403).json({ error: 'Forbidden: You can only delete your own blackout dates' });

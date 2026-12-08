@@ -500,7 +500,7 @@ CREATE TABLE IF NOT EXISTS musician_blackouts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     musician_id UUID NOT NULL REFERENCES musicians(id) ON DELETE CASCADE,
     start_date DATE NOT NULL,
-    end_date DATE NOT NULL,
+    end_date DATE NOT NULL CHECK (end_date >= start_date),
     recurrence_rule VARCHAR(50) DEFAULT 'none', -- 'none' | 'first_sunday' | 'last_sunday' | 'every_sunday'
     reason TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -554,8 +554,8 @@ CREATE TABLE IF NOT EXISTS song_practice_tracks (
     title VARCHAR(255) NOT NULL,
     track_type VARCHAR(30) NOT NULL DEFAULT 'reference', -- 'reference' | 'click' | 'stem'
     audio_url TEXT NOT NULL,
-    bpm INTEGER,
-    capo INTEGER DEFAULT 0,
+    bpm INTEGER CHECK (bpm IS NULL OR (bpm >= 20 AND bpm <= 400)),
+    capo INTEGER DEFAULT 0 CHECK (capo >= 0 AND capo <= 12),
     created_by VARCHAR(255),
     created_at TIMESTAMPTZ DEFAULT NOW()
 );

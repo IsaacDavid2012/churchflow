@@ -5,6 +5,7 @@ const { authMiddleware, requireRole } = require('../middleware/auth');
 const { ROLES } = require('../../../shared/roles');
 const approvalService = require('../services/approvalService');
 const auditService = require('../services/auditService');
+const { z, uuidSchema, approvalDecisionSchema, validate } = require('../validation');
 
 // All approval endpoints are strictly Admin-only
 router.use(authMiddleware, requireRole(ROLES.ADMIN));
@@ -21,7 +22,7 @@ router.get('/audit', async (req, res) => {
 });
 
 // POST /api/approvals/audit/:logId/undo
-router.post('/audit/:logId/undo', async (req, res) => {
+router.post('/audit/:logId/undo', validate({ params: z.object({ logId: uuidSchema }) }), async (req, res) => {
   try {
     const result = await auditService.undoAuditAction(db, req.params.logId, req.user);
     res.json({ success: true, ...result });
@@ -48,7 +49,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/approvals/:id/approve
-router.post('/:id/approve', async (req, res) => {
+router.post('/:id/approve', validate({ params: z.object({ id: uuidSchema }), body: approvalDecisionSchema.optional() }), async (req, res) => {
   try {
     const { note } = req.body || {};
     const result = await approvalService.approveAction(db, req.params.id, req.user, note);
@@ -59,7 +60,7 @@ router.post('/:id/approve', async (req, res) => {
 });
 
 // POST /api/approvals/:id/reject
-router.post('/:id/reject', async (req, res) => {
+router.post('/:id/reject', validate({ params: z.object({ id: uuidSchema }), body: approvalDecisionSchema.optional() }), async (req, res) => {
   try {
     const { note } = req.body || {};
     const result = await approvalService.rejectAction(db, req.params.id, req.user, note);

@@ -741,6 +741,7 @@ router.post('/share-to-ministry', async (req, res, next) => {
 });
 
 const analyticsService = require('../services/analyticsService');
+const { z, uuidSchema, practiceTrackBodySchema, validate } = require('../validation');
 
 // GET /api/songbook/analytics — Most-played songs & keys used
 router.get('/analytics', async (req, res, next) => {
@@ -765,7 +766,7 @@ router.get('/songs/:id/practice-tracks', async (req, res, next) => {
   }
 });
 
-router.post('/songs/:id/practice-tracks', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res, next) => {
+router.post('/songs/:id/practice-tracks', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), validate({ body: practiceTrackBodySchema }), async (req, res, next) => {
   try {
     const { title, track_type = 'reference', audio_url, bpm = null, capo = 0 } = req.body || {};
     if (!title || !audio_url) {
@@ -783,7 +784,7 @@ router.post('/songs/:id/practice-tracks', requireRole([ROLES.ADMIN, ROLES.PASTOR
   }
 });
 
-router.delete('/songs/:id/practice-tracks/:trackId', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res, next) => {
+router.delete('/songs/:id/practice-tracks/:trackId', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), validate({ params: z.object({ id: z.string().min(1), trackId: uuidSchema }) }), async (req, res, next) => {
   try {
     const result = await db.query(
       `DELETE FROM song_practice_tracks WHERE id = $1 AND song_id = $2 RETURNING id`,

@@ -8,6 +8,7 @@ const blackoutService = require('../services/blackoutService');
 const swapService = require('../services/swapService');
 const rehearsalService = require('../services/rehearsalService');
 const whatsappCommandService = require('../services/whatsappCommandService');
+const { isValidCalendarDate } = require('../validation');
 const { WA_INTERNAL_TOKEN, timingSafeBearerMatch } = require('../config/env');
 
 /**
@@ -369,6 +370,13 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     if (awayMatch) {
       const startDate = awayMatch[1];
       const endDate = awayMatch[2] || startDate;
+      if (!isValidCalendarDate(startDate) || !isValidCalendarDate(endDate) || endDate < startDate) {
+        return {
+          handled: true,
+          featureCommand: 'blackout_invalid_date',
+          autoReply: '⚠️ Please enter a valid calendar date in YYYY-MM-DD format (e.g. AWAY 2026-12-20).',
+        };
+      }
       const reason = awayMatch[3] || 'Marked away via WhatsApp';
       const blackout = await blackoutService.addBlackout(dbClient, {
         musicianId: musician.id,
