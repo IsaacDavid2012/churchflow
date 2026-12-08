@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS church_profile (
     youtube_current_live_video_id VARCHAR(100),
     youtube_current_live_title VARCHAR(255),
     youtube_last_checked_at TIMESTAMPTZ,
+    propresenter_host VARCHAR(255) DEFAULT '192.168.1.50',
+    propresenter_port INT DEFAULT 1025,
+    propresenter_bridge_port INT DEFAULT 5055,
+    propresenter_mode VARCHAR(50) DEFAULT 'auto',
+    propresenter_target_os VARCHAR(50) DEFAULT 'mac',
+    propresenter_token VARCHAR(255),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -56,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
     name VARCHAR(100) NOT NULL,
     status VARCHAR(50) NOT NULL DEFAULT 'active', -- 'active', 'invited', 'disabled'
     force_password_reset BOOLEAN DEFAULT false,
+    token_version INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -68,8 +75,11 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_hash VARCHAR(255) NOT NULL,
+    family_id UUID,
     expires_at TIMESTAMPTZ NOT NULL,
     revoked BOOLEAN DEFAULT false,
+    revoked_at TIMESTAMPTZ,
+    replaced_by UUID,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -430,5 +440,135 @@ CREATE TABLE IF NOT EXISTS feed_post_comments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_feed_post_comments_post ON feed_post_comments(post_id, created_at ASC);
+
+-- WhatsApp Two-Way Messages & RSVP Tracking (Isaac Admin Hub)
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    wa_message_id VARCHAR(255) UNIQUE,
+    chat_jid VARCHAR(100) NOT NULL,
+    phone VARCHAR(50),
+    contact_name VARCHAR(255),
+    musician_id UUID REFERENCES musicians(id) ON DELETE SET NULL,
+    service_id UUID REFERENCES services(id) ON DELETE SET NULL,
+    position_id UUID REFERENCES positions_template(id) ON DELETE SET NULL,
+    direction VARCHAR(20) NOT NULL, -- 'inbound' | 'outbound'
+    message_type VARCHAR(50) NOT NULL DEFAULT 'chat', -- 'chat' | 'rsvp_invite' | 'rsvp_reminder' | 'rsvp_promotion' | 'rsvp_reply' | 'schedule_update' | 'broadcast'
+    body TEXT NOT NULL,
+    status VARCHAR(30) DEFAULT 'sent', -- 'sent' | 'delivered' | 'read' | 'received' | 'failed'
+    metadata JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wa_messages_chat_jid ON whatsapp_messages(chat_jid, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_wa_messages_musician ON whatsapp_messages(musician_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wa_messages_service ON whatsapp_messages(service_id);
+
+-- WhatsApp Command Center Leader Sessions (Stateful Dummy-Proof Wizard for Admins/Pastors/Leaders)
+CREATE TABLE IF NOT EXISTS whatsapp_leader_sessions (
+    musician_id UUID PRIMARY KEY REFERENCES musicians(id) ON DELETE CASCADE,
+    phone VARCHAR(50),
+    step VARCHAR(60) NOT NULL DEFAULT 'idle',
+    state JSONB DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Pending Admin Approvals (Governance gate for all non-YouTube automatic actions)
+CREATE TABLE IF NOT EXISTS pending_admin_approvals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    action_type VARCHAR(60) NOT NULL, -- 'deadline_auto_promote' | 'whatsapp_24h_reminder' | 'decline_auto_promote' | 'auto_shuffle'
+    title VARCHAR(255) NOT NULL,
+    summary TEXT NOT NULL,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    dedupe_key VARCHAR(255),
+    status VARCHAR(30) NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'rejected'
+    requested_by VARCHAR(100) DEFAULT 'system_cron',
+    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_by_name VARCHAR(255),
+    decision_note TEXT,
+    reviewed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_approvals_status_created ON pending_admin_approvals(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_approvals_dedupe ON pending_admin_approvals(dedupe_key, status);
+
+-- 1. Volunteer Blackout Dates & Recurring Unavailability
+CREATE TABLE IF NOT EXISTS musician_blackouts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    musician_id UUID NOT NULL REFERENCES musicians(id) ON DELETE CASCADE,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    recurrence_rule VARCHAR(50) DEFAULT 'none', -- 'none' | 'first_sunday' | 'last_sunday' | 'every_sunday'
+    reason TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_blackouts_musician ON musician_blackouts(musician_id, start_date, end_date);
+
+-- 2. Peer Swap / Sub-Request Workflow (Admin-Approved)
+CREATE TABLE IF NOT EXISTS swap_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    service_id UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    position_id UUID NOT NULL REFERENCES positions_template(id) ON DELETE CASCADE,
+    requester_musician_id UUID NOT NULL REFERENCES musicians(id) ON DELETE CASCADE,
+    target_musician_id UUID NOT NULL REFERENCES musicians(id) ON DELETE CASCADE,
+    status VARCHAR(30) NOT NULL DEFAULT 'pending_peer', -- 'pending_peer' | 'pending_admin' | 'approved' | 'rejected'
+    reason TEXT,
+    approval_id UUID REFERENCES pending_admin_approvals(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_swaps_service ON swap_requests(service_id, status);
+
+-- 3. Rehearsal & Soundcheck Scheduling + Check-In
+CREATE TABLE IF NOT EXISTS service_rehearsals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    service_id UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    rehearsal_date DATE NOT NULL,
+    call_time VARCHAR(50) NOT NULL,
+    location VARCHAR(255) DEFAULT 'Main Sanctuary',
+    notes TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (service_id)
+);
+
+CREATE TABLE IF NOT EXISTS rehearsal_attendance (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rehearsal_id UUID NOT NULL REFERENCES service_rehearsals(id) ON DELETE CASCADE,
+    musician_id UUID NOT NULL REFERENCES musicians(id) ON DELETE CASCADE,
+    status VARCHAR(30) NOT NULL DEFAULT 'pending', -- 'pending' | 'attending' | 'absent' | 'checked_in'
+    checked_in_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (rehearsal_id, musician_id)
+);
+
+-- 4. Practice Mode (Audio Stems / Click / Reference Tracks + BPM & Capo)
+CREATE TABLE IF NOT EXISTS song_practice_tracks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    song_id VARCHAR(255) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    track_type VARCHAR(30) NOT NULL DEFAULT 'reference', -- 'reference' | 'click' | 'stem'
+    audio_url TEXT NOT NULL,
+    bpm INTEGER,
+    capo INTEGER DEFAULT 0,
+    created_by VARCHAR(255),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_practice_tracks_song ON song_practice_tracks(song_id);
+
+-- 5. Service-Type Templates (1-Click Service Creation)
+CREATE TABLE IF NOT EXISTS service_type_templates (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    service_type_name VARCHAR(150) NOT NULL UNIQUE,
+    position_ids UUID[],
+    default_time VARCHAR(50) DEFAULT '10:00 AM',
+    default_runsheet JSONB DEFAULT '[]'::jsonb,
+    notes TEXT,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+
 
 

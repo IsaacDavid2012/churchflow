@@ -57,6 +57,12 @@ async function runMigrations() {
           ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255) UNIQUE;
           ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(50) NOT NULL DEFAULT 'active';
           ALTER TABLE users ADD COLUMN IF NOT EXISTS force_password_reset BOOLEAN DEFAULT false;
+          ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 0;
+        END IF;
+        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'refresh_tokens') THEN
+          ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS family_id UUID;
+          ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+          ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaced_by UUID;
         END IF;
 
         IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'musicians') THEN
