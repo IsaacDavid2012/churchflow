@@ -64,6 +64,10 @@ async function runMigrations() {
           ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
           ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaced_by UUID;
         END IF;
+        IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'notifications_log') THEN
+          ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS undone_at TIMESTAMPTZ;
+          ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS undone_by VARCHAR(255);
+        END IF;
 
         IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'musicians') THEN
           ALTER TABLE musicians ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL;

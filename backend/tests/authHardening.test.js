@@ -1,8 +1,8 @@
-const { test, describe, beforeEach } = require('node:test');
+const http = require('http');
+const { test, describe, beforeEach, before, after } = require('node:test');
 const assert = require('node:assert');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
-const request = require('supertest');
 const { newDb } = require('pg-mem');
 const fs = require('fs');
 const path = require('path');
@@ -10,12 +10,35 @@ const { v4: uuidv4 } = require('uuid');
 
 const db = require('../src/config/db');
 const app = require('../src/server');
-const { JWT_SECRET, generateAccessToken } = require('../src/middleware/auth');
+const { generateAccessToken } = require('../src/middleware/auth');
 
 describe('F-01: Auth Hardening (15m HS256 JWT, DB Status/Role/Version, Refresh Rotation & Logout)', () => {
   let memPool;
   let adminUser;
   let adminToken;
+  let server;
+  let baseUrl;
+
+  before(async () => {
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  after(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+  });
+
+  async function req(p, opts = {}) {
+    const res = await fetch(`${baseUrl}${p}`, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    });
+    const text = await res.text();
+    let body;
+    try { body = JSON.parse(text); } catch { body = text; }
+    return { status: res.status, body };
+  }
 
   beforeEach(async () => {
     const memDb = newDb();
@@ -54,16 +77,17 @@ describe('F-01: Auth Hardening (15m HS256 JWT, DB Status/Role/Version, Refresh R
     );
     const uToken = generateAccessToken(uRes.rows[0]);
 
-    const okRes = await request(app).get('/api/services').set('Authorization', `Bearer ${uToken}`);
+    const okRes = await req('/api/positions', { headers: { Authorization: `Bearer ${uToken}` } });
     assert.strictEqual(okRes.status, 200);
 
-    await request(app)
-      .put(`/api/auth/users/${uRes.rows[0].id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: 'disabled' })
-      .expect(200);
+    const disRes = await req(`/api/auth/users/${uRes.rows[0].id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'disabled' }),
+    });
+    assert.strictEqual(disRes.status, 200);
 
-    const blocked = await request(app).get('/api/services').set('Authorization', `Bearer ${uToken}`);
+    const blocked = await req('/api/positions', { headers: { Authorization: `Bearer ${uToken}` } });
     assert.strictEqual(blocked.status, 401);
   });
 
@@ -74,12 +98,13 @@ describe('F-01: Auth Hardening (15m HS256 JWT, DB Status/Role/Version, Refresh R
     );
     const uToken = generateAccessToken(uRes.rows[0]);
 
-    await request(app)
-      .delete(`/api/auth/users/${uRes.rows[0].id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .expect(200);
+    const delRes = await req(`/api/auth/users/${uRes.rows[0].id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.strictEqual(delRes.status, 200);
 
-    const blocked = await request(app).get('/api/services').set('Authorization', `Bearer ${uToken}`);
+    const blocked = await req('/api/positions', { headers: { Authorization: `Bearer ${uToken}` } });
     assert.strictEqual(blocked.status, 401);
   });
 
@@ -90,70 +115,80 @@ describe('F-01: Auth Hardening (15m HS256 JWT, DB Status/Role/Version, Refresh R
     );
     const uToken = generateAccessToken(uRes.rows[0]);
 
-    // Admin route works before downgrade
-    await request(app).get('/api/approvals').set('Authorization', `Bearer ${uToken}`).expect(200);
+    const before = await req('/api/approvals', { headers: { Authorization: `Bearer ${uToken}` } });
+    assert.strictEqual(before.status, 200);
 
-    // Downgrade to member
-    await request(app)
-      .put(`/api/auth/users/${uRes.rows[0].id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ role: 'member' })
-      .expect(200);
+    const demoteRes = await req(`/api/auth/users/${uRes.rows[0].id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ role: 'member' }),
+    });
+    assert.strictEqual(demoteRes.status, 200);
 
-    // Old admin JWT is rejected (401 because token_version incremented; even if same version, DB role is member -> 403)
-    const after = await request(app).get('/api/approvals').set('Authorization', `Bearer ${uToken}`);
+    const after = await req('/api/approvals', { headers: { Authorization: `Bearer ${uToken}` } });
     assert.ok(after.status === 401 || after.status === 403);
   });
 
   test('alg:none, tampered, and wrong-secret JWTs are rejected with 401', async () => {
     const h = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
     const p = Buffer.from(JSON.stringify({ id: adminUser.id, role: 'admin', tokenVersion: 0 })).toString('base64url');
-    const algNone = await request(app).get('/api/services').set('Authorization', `Bearer ${h}.${p}.`);
+    const algNone = await req('/api/positions', { headers: { Authorization: `Bearer ${h}.${p}.` } });
     assert.strictEqual(algNone.status, 401);
 
-    const tampered = await request(app).get('/api/services').set('Authorization', `Bearer ${adminToken}x`);
+    const tampered = await req('/api/positions', { headers: { Authorization: `Bearer ${adminToken}x` } });
     assert.strictEqual(tampered.status, 401);
 
     const wrongSec = jwt.sign({ id: adminUser.id, role: 'admin' }, 'wrong_secret_key_32_chars_long_12');
-    const wrongRes = await request(app).get('/api/services').set('Authorization', `Bearer ${wrongSec}`);
+    const wrongRes = await req('/api/positions', { headers: { Authorization: `Bearer ${wrongSec}` } });
     assert.strictEqual(wrongRes.status, 401);
   });
 
   test('Refresh token rotation, reuse family revocation, and /auth/logout', async () => {
-    const loginRes = await request(app)
-      .post('/api/auth/login')
-      .send({ username: 'admin_f01', password: 'Password123!' })
-      .expect(200);
+    const loginRes = await req('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin_f01', password: 'Password123!' }),
+    });
+    assert.strictEqual(loginRes.status, 200);
 
     const r1 = loginRes.body.refreshToken;
     assert.ok(r1);
 
-    // Rotate r1 -> r2
-    const ref1 = await request(app).post('/api/auth/refresh').send({ refreshToken: r1 }).expect(200);
+    const ref1 = await req('/api/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: r1 }),
+    });
+    assert.strictEqual(ref1.status, 200);
     const r2 = ref1.body.refreshToken;
     assert.ok(r2 && r2 !== r1);
 
-    // Reuse r1 -> triggers family revocation (401) and revokes r2 as well
-    const reuse = await request(app).post('/api/auth/refresh').send({ refreshToken: r1 });
+    const reuse = await req('/api/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: r1 }),
+    });
     assert.strictEqual(reuse.status, 401);
 
-    const r2AfterReuse = await request(app).post('/api/auth/refresh').send({ refreshToken: r2 });
+    const r2AfterReuse = await req('/api/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: r2 }),
+    });
     assert.strictEqual(r2AfterReuse.status, 401);
 
-    // Re-login and test /auth/logout
-    const login2 = await request(app)
-      .post('/api/auth/login')
-      .send({ username: 'admin_f01', password: 'Password123!' })
-      .expect(200);
+    const login2 = await req('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin_f01', password: 'Password123!' }),
+    });
+    assert.strictEqual(login2.status, 200);
 
-    await request(app)
-      .post('/api/auth/logout')
-      .send({ refreshToken: login2.body.refreshToken })
-      .expect(200);
+    const logoutRes = await req('/api/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: login2.body.refreshToken }),
+    });
+    assert.strictEqual(logoutRes.status, 200);
 
-    const afterLogout = await request(app)
-      .post('/api/auth/refresh')
-      .send({ refreshToken: login2.body.refreshToken });
+    const afterLogout = await req('/api/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: login2.body.refreshToken }),
+    });
     assert.strictEqual(afterLogout.status, 401);
   });
 });

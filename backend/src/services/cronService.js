@@ -1,44 +1,143 @@
 /**
  * ServeSync Background Cron / Interval Service
- * Regularly checks service deadlines, executes auto-promotions,
- * and sends automated 24h WhatsApp reminder nudges to pending volunteers.
+ * YouTube Live detection & auto-posting stays 100% automatic.
+ * Deadline auto-promotions and 24h WhatsApp reminders are queued for Admin approval.
  */
 
 const db = require('../config/db');
-const { checkDeadlineAndAutoPromote, parseServiceDateTime } = require('./shuffleService');
-const whatsappService = require('./whatsappService');
+const { parseServiceDateTime } = require('./shuffleService');
+const { proposeApproval } = require('./approvalService');
 const { syncLiveStreamJob } = require('./youtubeLiveService');
 
 let cronInterval = null;
 let youtubeLiveInterval = null;
+let isDeadlineRunning = false;
+let isReminderRunning = false;
+let isYouTubeRunning = false;
 
-async function runDeadlineCheckJob() {
+async function withAdvisoryJobLock(dbClient, jobKey, fn) {
+  let lockConn = null;
+  let acquired = true;
   try {
-    // Find all services in 'rostered' or 'availability_open' status scheduled in the future or today
-    const servicesRes = await db.query(
-      `SELECT id, service_date, service_time, deadline_hours_before, theme 
-       FROM services 
-       WHERE status IN ('rostered', 'availability_open') 
-       AND service_date >= CURRENT_DATE - INTERVAL '1 day'`
-    );
-
-    for (const service of servicesRes.rows) {
-      const result = await checkDeadlineAndAutoPromote(db, service.id);
-      if (result.promotions && result.promotions.length > 0) {
-        console.log(`[Cron] Executed ${result.promotions.length} auto-promotion(s) for service ${service.id} (${service.service_date})`);
+    if (dbClient && typeof dbClient.connect === 'function') {
+      lockConn = await dbClient.connect();
+      try {
+        const res = await lockConn.query('SELECT pg_try_advisory_lock(hashtext($1::text)) AS locked', [jobKey]);
+        acquired = Boolean(res.rows[0]?.locked);
+      } catch (_) {
+        acquired = true; // pg-mem fallback
       }
     }
+    if (!acquired) return [];
+    return await fn();
+  } finally {
+    if (lockConn) {
+      try {
+        await lockConn.query('SELECT pg_advisory_unlock(hashtext($1::text))', [jobKey]);
+      } catch (_) {}
+      lockConn.release();
+    }
+  }
+}
+
+async function runDeadlineCheckJob(dbClient = db) {
+  if (isDeadlineRunning) return [];
+  isDeadlineRunning = true;
+  try {
+    return await withAdvisoryJobLock(dbClient, 'cron:deadline_check', async () => {
+    const servicesRes = await dbClient.query(
+      `SELECT id, service_date, service_time, deadline_hours_before, theme, service_type
+       FROM services
+       WHERE status IN ('rostered', 'availability_open')
+         AND service_date >= CURRENT_DATE - INTERVAL '1 day'`
+    );
+
+    const now = new Date();
+    const proposed = [];
+
+    for (const service of servicesRes.rows) {
+      const serviceDateTime = parseServiceDateTime(service.service_date, service.service_time);
+      const deadlineMs = (service.deadline_hours_before || 48) * 60 * 60 * 1000;
+      const deadlineThreshold = new Date(serviceDateTime.getTime() - deadlineMs);
+
+      if (isNaN(deadlineThreshold.getTime()) || now < deadlineThreshold) {
+        continue;
+      }
+
+      const pendingPrimaries = await dbClient.query(
+        `
+        SELECT
+          p_assign.id AS primary_assign_id,
+          p_assign.musician_id AS primary_musician_id,
+          p_assign.position_id,
+          pos.name AS position_name,
+          m_pri.name AS primary_musician_name,
+          b_assign.id AS backup_assign_id,
+          b_assign.musician_id AS backup_musician_id,
+          m_bak.name AS backup_musician_name
+        FROM assignments p_assign
+        JOIN positions_template pos ON pos.id = p_assign.position_id
+        LEFT JOIN musicians m_pri ON m_pri.id = p_assign.musician_id
+        LEFT JOIN assignments b_assign ON b_assign.service_id = p_assign.service_id
+             AND b_assign.position_id = p_assign.position_id
+             AND b_assign.role_slot = 'backup'
+             AND b_assign.musician_id IS NOT NULL
+             AND b_assign.status != 'declined'
+        LEFT JOIN musicians m_bak ON m_bak.id = b_assign.musician_id
+        WHERE p_assign.service_id = $1
+          AND p_assign.role_slot = 'primary'
+          AND p_assign.status = 'pending'
+          AND b_assign.musician_id IS NOT NULL
+        `,
+        [service.id]
+      );
+
+      for (const row of pendingPrimaries.rows) {
+        const res = await proposeApproval(dbClient, {
+          actionType: 'deadline_auto_promote',
+          title: `Promote ${row.backup_musician_name} to ${row.position_name}`,
+          summary: `Deadline passed for ${service.service_date} (${service.service_type || 'Service'}). ${row.primary_musician_name || 'Primary'} has not confirmed. Promote backup ${row.backup_musician_name} to Primary?`,
+          dedupeKey: `deadline_promote:${service.id}:${row.position_id}:${row.backup_musician_id}`,
+          requestedBy: 'deadline_cron',
+          payload: {
+            serviceId: service.id,
+            serviceDate: service.service_date,
+            primaryAssignId: row.primary_assign_id,
+            backupAssignId: row.backup_assign_id,
+            backupMusicianId: row.backup_musician_id,
+            positionName: row.position_name,
+            oldPrimaryName: row.primary_musician_name,
+            promotedBackupName: row.backup_musician_name,
+          },
+        });
+        if (res.created) {
+          proposed.push(res.approval);
+        }
+      }
+    }
+
+    if (proposed.length > 0) {
+      console.log(`[Cron] Queued ${proposed.length} deadline promotion(s) for Admin approval.`);
+    }
+    return proposed;
+    });
   } catch (err) {
     console.error('[Cron] Error in deadline check job:', err);
+    return [];
+  } finally {
+    isDeadlineRunning = false;
   }
 }
 
 /**
  * Scans upcoming services (within next 24 hours) for pending primary volunteers
- * and sends automated WhatsApp reminder nudges. Avoids duplicate reminders within 24 hours.
+ * and queues 24h WhatsApp reminder nudges for Admin approval.
  */
 async function runPendingReminderJob(dbClient = db) {
+  if (isReminderRunning) return [];
+  isReminderRunning = true;
   try {
+    return await withAdvisoryJobLock(dbClient, 'cron:pending_reminder', async () => {
     const servicesRes = await dbClient.query(
       `SELECT id, service_date, service_time, service_type, theme, token, status
        FROM services
@@ -48,18 +147,17 @@ async function runPendingReminderJob(dbClient = db) {
     );
 
     const now = new Date();
+    const queued = [];
 
     for (const service of servicesRes.rows) {
       const serviceDateTime = parseServiceDateTime(service.service_date, service.service_time);
       const msUntilService = serviceDateTime.getTime() - now.getTime();
       const hoursUntilService = msUntilService / (1000 * 60 * 60);
 
-      // We only remind if the service is within the next 24 hours (and hasn't already started)
       if (hoursUntilService <= 0 || hoursUntilService > 24) {
         continue;
       }
 
-      // Query all pending primary assignments with valid phone numbers
       const pendingRes = await dbClient.query(
         `SELECT a.id, a.musician_id, a.position_id, a.status,
                 m.name AS musician_name, m.phone AS musician_phone,
@@ -76,7 +174,6 @@ async function runPendingReminderJob(dbClient = db) {
       );
 
       for (const row of pendingRes.rows) {
-        // Check if reminder was already dispatched in the last 24h
         const checkLog = await dbClient.query(
           `SELECT id FROM notifications_log
            WHERE service_id = $1
@@ -87,54 +184,66 @@ async function runPendingReminderJob(dbClient = db) {
         );
 
         if (checkLog.rows.length > 0) {
-          // Already sent a reminder within the last 24h, skip
           continue;
         }
 
-        // Dispatch reminder via WhatsApp
-        const sendRes = await whatsappService.sendVolunteerReminderNudge({
-          musician: {
-            id: row.musician_id,
-            name: row.musician_name,
-            phone: row.musician_phone,
+        const hoursRemaining = Math.max(1, Math.round(hoursUntilService));
+        const res = await proposeApproval(dbClient, {
+          actionType: 'whatsapp_24h_reminder',
+          title: `Send 24h WhatsApp Reminder to ${row.musician_name}`,
+          summary: `Remind ${row.musician_name} (${row.position_name}) for ${service.service_date} (${hoursRemaining}h remaining).`,
+          dedupeKey: `wa_24h_reminder:${service.id}:${row.musician_id}`,
+          requestedBy: 'reminder_cron',
+          payload: {
+            musician: {
+              id: row.musician_id,
+              name: row.musician_name,
+              phone: row.musician_phone,
+            },
+            service: {
+              id: service.id,
+              service_date: service.service_date,
+              service_time: service.service_time,
+              service_type: service.service_type,
+              theme: service.theme,
+              token: service.token,
+            },
+            positionName: row.position_name,
+            hoursRemaining,
           },
-          service,
-          positionName: row.position_name,
-          hoursRemaining: Math.max(1, Math.round(hoursUntilService)),
         });
 
-        if (sendRes.success) {
-          // Log into notifications_log
-          await dbClient.query(
-            `INSERT INTO notifications_log (service_id, type, message, metadata)
-             VALUES ($1, 'whatsapp_24h_reminder', $2, $3)`,
-            [
-              service.id,
-              `Sent 24h reminder to ${row.musician_name} for ${row.position_name}`,
-              JSON.stringify({
-                musician_id: row.musician_id,
-                musician_name: row.musician_name,
-                phone: row.musician_phone,
-                position_id: row.position_id,
-                position_name: row.position_name,
-                hours_until_service: Math.round(hoursUntilService),
-              }),
-            ]
-          );
-          console.log(`[Cron] Sent 24h reminder to ${row.musician_name} (${row.musician_phone}) for service ${service.id}`);
+        if (res.created) {
+          queued.push(res.approval);
         }
       }
     }
+
+    if (queued.length > 0) {
+      console.log(`[Cron] Queued ${queued.length} 24h WhatsApp reminder(s) for Admin approval.`);
+    }
+    return queued;
+    });
   } catch (err) {
     console.error('[Cron] Error in runPendingReminderJob:', err);
+    return [];
+  } finally {
+    isReminderRunning = false;
   }
 }
 
 async function runYouTubeLiveCheckJob() {
+  if (isYouTubeRunning) return;
+  isYouTubeRunning = true;
   try {
-    await syncLiveStreamJob(db);
+    await withAdvisoryJobLock(db, 'cron:youtube_live', async () => {
+      // YouTube Live auto-posting & FCM notifications remain 100% automatic
+      await syncLiveStreamJob(db);
+    });
   } catch (err) {
     console.error('[Cron] Error checking YouTube live status:', err);
+  } finally {
+    isYouTubeRunning = false;
   }
 }
 
@@ -144,17 +253,12 @@ async function runAllCronJobs() {
   await runYouTubeLiveCheckJob();
 }
 
-/**
- * Start the deadline & reminder monitoring background job (runs every 15 minutes by default)
- * Also runs YouTube live stream detection every 3 minutes.
- */
 function startDeadlineMonitor(intervalMinutes = 15, liveCheckIntervalMinutes = 3) {
   if (cronInterval) clearInterval(cronInterval);
   if (youtubeLiveInterval) clearInterval(youtubeLiveInterval);
 
-  console.log(`[Cron] Starting ServeSync deadline & reminder monitor (interval: ${intervalMinutes}m, liveCheck: ${liveCheckIntervalMinutes}m)...`);
-  
-  // Run once on startup
+  console.log(`[Cron] Starting ServeSync monitor (approvals check: ${intervalMinutes}m, YouTube auto-live: ${liveCheckIntervalMinutes}m)...`);
+
   runAllCronJobs();
 
   cronInterval = setInterval(runAllCronJobs, intervalMinutes * 60 * 1000);

@@ -277,6 +277,8 @@ CREATE TABLE IF NOT EXISTS notifications_log (
     type VARCHAR(50) NOT NULL,
     message TEXT NOT NULL,
     metadata JSONB DEFAULT '{}'::jsonb,
+    undone_at TIMESTAMPTZ,
+    undone_by VARCHAR(255),
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -491,6 +493,7 @@ CREATE TABLE IF NOT EXISTS pending_admin_approvals (
 
 CREATE INDEX IF NOT EXISTS idx_approvals_status_created ON pending_admin_approvals(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_approvals_dedupe ON pending_admin_approvals(dedupe_key, status);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_approvals_pending_dedupe ON pending_admin_approvals(dedupe_key) WHERE status = 'pending' AND dedupe_key IS NOT NULL;
 
 -- 1. Volunteer Blackout Dates & Recurring Unavailability
 CREATE TABLE IF NOT EXISTS musician_blackouts (
@@ -520,6 +523,7 @@ CREATE TABLE IF NOT EXISTS swap_requests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_swaps_service ON swap_requests(service_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_swaps_active_slot ON swap_requests(service_id, position_id) WHERE status IN ('pending_peer', 'pending_admin');
 
 -- 3. Rehearsal & Soundcheck Scheduling + Check-In
 CREATE TABLE IF NOT EXISTS service_rehearsals (
