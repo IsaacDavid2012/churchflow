@@ -1,6 +1,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const { normalizeKey, detectKeyFromContent } = require('../utils/sbpZip');
 
 const SONGBOOK_HOST = process.env.SONGBOOK_HOST || (process.env.NODE_ENV === 'production' ? '192.168.192.1' : 'localhost');
 const SONGBOOK_PORT = parseInt(process.env.SONGBOOK_PORT || '3008', 10);
@@ -374,6 +375,8 @@ async function saveSong(cfUser, songData) {
   const ctx = await getUserContext(cfUser);
   const ownerType = songData.ownerType || 'user';
   const ownerId = ownerType === 'user' ? ctx.userId : (songData.ownerId || ctx.primaryTeamId);
+  const rawKey = typeof songData.key === 'string' ? songData.key.trim() : '';
+  const resolvedKey = rawKey ? normalizeKey(rawKey) : (detectKeyFromContent(songData.content || '') || 'C');
 
   const payload = {
     id: songData.id || crypto.randomBytes(16).toString('hex'),
@@ -381,10 +384,11 @@ async function saveSong(cfUser, songData) {
     ownerId,
     title: songData.title.trim(),
     artist: songData.artist || '',
-    key: songData.key || 'C',
+    key: resolvedKey || 'C',
     tempo: parseInt(songData.tempo || '100', 10),
     tags: Array.isArray(songData.tags) ? songData.tags : [],
     content: songData.content || '',
+    youtubeUrl: songData.youtubeUrl || songData.youtube_url || '',
   };
 
   const res = await makeRequest('/api/songs', 'POST', payload, ctx.token);
@@ -517,9 +521,11 @@ async function deleteSetlist(cfUser, id) {
 /**
  * Universal Backup Parse (.sbp, .sbpbackup, ChordPro, JSON, ZIP)
  */
-async function parseBackup(cfUser, { fileBase64, fileText, fileName = 'Imported_SongBook.sbp' }) {
+async function parseBackup(cfUser, { fileBase64, fileText, data, fileName = 'Imported_SongBook.sbp' } = {}) {
   const ctx = await getUserContext(cfUser);
-  const res = await makeRequest('/api/backup/parse', 'POST', { fileBase64, fileText, fileName }, ctx.token);
+  const rawB64 = fileBase64 || (typeof data === 'string' && data.length > 50 ? data : undefined);
+  const cleanBase64 = typeof rawB64 === 'string' ? rawB64.replace(/^data:[^;]+;base64,/, '').trim() : rawB64;
+  const res = await makeRequest('/api/backup/parse', 'POST', { fileBase64: cleanBase64, fileText, fileName }, ctx.token);
   if (!res.success) {
     throw new Error(res.error || 'Failed to parse file format');
   }
@@ -529,7 +535,16 @@ async function parseBackup(cfUser, { fileBase64, fileText, fileName = 'Imported_
 /**
  * Dry-run preview of import before committing
  */
-async function previewBackup(cfUser, { backupData, targetOwnerType = 'user', targetOwnerId = null, fileName = 'Imported_Setlist.sbp' }) {
+async function previewBackup(cfUser, body = {}) {
+  let { backupData, targetOwnerType, scope, targetOwnerId = null, fileName = 'Imported_Setlist.sbp' } = body;
+  targetOwnerType = targetOwnerType || scope || 'user';
+  if (!backupData && Array.isArray(body.songs)) {
+    backupData = {
+      songs: body.songs,
+      setlists: body.setlists || [],
+      name: body.name || fileName,
+    };
+  }
   const ctx = await getUserContext(cfUser);
   const finalOwnerId = targetOwnerType === 'user' ? ctx.userId : (targetOwnerId || ctx.primaryTeamId);
 
@@ -550,7 +565,19 @@ async function previewBackup(cfUser, { backupData, targetOwnerType = 'user', tar
 /**
  * Commit import into user's personal or team library
  */
-async function importBackup(cfUser, { backupData, targetOwnerType = 'user', targetOwnerId = null, strategy = 'skip', createSetlist = false, setlistName = '' }) {
+async function importBackup(cfUser, body = {}) {
+  let { backupData, targetOwnerType, scope, targetOwnerId = null, strategy = 'overwrite', createSetlist, setlistName = '' } = body;
+  targetOwnerType = targetOwnerType || scope || 'user';
+  if (!backupData && Array.isArray(body.songs)) {
+    backupData = {
+      songs: body.songs,
+      setlists: body.setlists || [],
+      name: body.name || setlistName || 'Imported_Setlist',
+    };
+    if (createSetlist === undefined && Array.isArray(body.setlists) && body.setlists.length > 0) {
+      createSetlist = true;
+    }
+  }
   const ctx = await getUserContext(cfUser);
   const finalOwnerId = targetOwnerType === 'user' ? ctx.userId : (targetOwnerId || ctx.primaryTeamId);
 
@@ -628,17 +655,59 @@ async function importOnlineSong(cfUser, { url, site, targetOwnerType = 'user', t
     throw new Error('Invalid song content retrieved from source');
   }
 
+  const detectedKey = detectKeyFromContent(fetched.content || '');
+  const resolvedKey = (fetched.key ? normalizeKey(fetched.key) : null) || detectedKey || 'C';
+
   const saved = await saveSong(cfUser, {
     ownerType: targetOwnerType,
     ownerId: targetOwnerId,
     title: fetched.title,
     artist: fetched.artist || '',
-    key: fetched.key || 'C',
+    key: resolvedKey,
     content: fetched.content || '',
     tags: [site || 'OnlineImport'],
   });
 
   return saved;
+}
+
+/**
+ * Get song play history
+ */
+async function getSongHistory(cfUser, id) {
+  if (!id) throw new Error('Song ID is required');
+  const ctx = await getUserContext(cfUser);
+  const res = await makeRequest(`/api/songs/${id}/history`, 'GET', null, ctx.token);
+  if (!res.success) {
+    throw new Error(res.error || 'Failed to fetch song play history');
+  }
+  return res.data;
+}
+
+/**
+ * Log song play history / mark sung today
+ */
+async function addSongHistory(cfUser, id, historyData = {}) {
+  if (!id) throw new Error('Song ID is required');
+  const ctx = await getUserContext(cfUser);
+  const res = await makeRequest(`/api/songs/${id}/history`, 'POST', historyData, ctx.token);
+  if (!res.success) {
+    throw new Error(res.error || 'Failed to record song play history');
+  }
+  return res.data;
+}
+
+/**
+ * Update a song's YouTube reference URL
+ */
+async function updateSongYoutubeUrl(cfUser, id, youtubeUrl) {
+  if (!id) throw new Error('Song ID is required');
+  const ctx = await getUserContext(cfUser);
+  const res = await makeRequest(`/api/songs/${id}`, 'PUT', { youtubeUrl: (youtubeUrl || '').trim() }, ctx.token);
+  if (!res.success) {
+    throw new Error(res.error || 'Failed to update song YouTube URL');
+  }
+  return res.data;
 }
 
 module.exports = {
@@ -651,6 +720,9 @@ module.exports = {
   saveSong,
   deleteSong,
   copySong,
+  getSongHistory,
+  addSongHistory,
+  updateSongYoutubeUrl,
   getSetlists,
   getSetlistById,
   saveSetlist,

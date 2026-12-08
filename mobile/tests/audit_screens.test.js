@@ -70,7 +70,7 @@ describe('Mobile Codebase Static & AST Audit', () => {
   });
 
   test('No undeclared variables exist across App.js and src/**', () => {
-    const allowedGlobals = new Set(['require']);
+    const allowedGlobals = new Set(['require', 'AbortController']);
     const failures = [];
 
     allFiles.forEach((file) => {

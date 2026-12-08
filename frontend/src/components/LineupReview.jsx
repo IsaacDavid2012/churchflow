@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, CheckCheck, Clock, RefreshCw, Edit3, AlertCircle, Users, Dices, Copy, Check } from 'lucide-react';
+import { Sparkles, CheckCheck, Clock, RefreshCw, Edit3, AlertCircle, Users, Dices, Copy, Check, Send, MessageCircle, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { formatLastServed } from '../utils/date';
 import { copyToClipboard, formatFinalLineupForWhatsApp } from '../utils/clipboard';
@@ -13,14 +13,53 @@ export default function LineupReview({
   onOverrideClick,
   autoFillRest = false,
   onToggleAutoFillRest,
+  onOpenWhatsAppChat,
 }) {
   const [shuffling, setShuffling] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [checkingDeadline, setCheckingDeadline] = useState(false);
   const [justConfirmed, setJustConfirmed] = useState(false);
   const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
+  const [notifyingSlot, setNotifyingSlot] = useState({});
+  const [notifiedSlotSuccess, setNotifiedSlotSuccess] = useState({});
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  async function handleRemoveRole(posId, posName) {
+    if (!service?.id || !posId) return;
+    if (!window.confirm(`Remove cancelled role "${posName}" from this service?`)) return;
+    setError('');
+    try {
+      const res = await api.removeServicePosition(service.id, posId);
+      setMessage(res.message || `Removed "${posName}" from this service.`);
+      onLineupChanged();
+    } catch (err) {
+      setError(err.message || `Failed to remove "${posName}"`);
+    }
+  }
+
+  async function handleNotifySingleMember(posId, posName, musicianId, musicianName) {
+    if (!service?.id || !musicianId) return;
+    setNotifyingSlot((prev) => ({ ...prev, [posId]: true }));
+    setError('');
+    setMessage('');
+
+    try {
+      const res = await api.sendWhatsAppNotifyMember(service.id, {
+        musician_id: musicianId,
+        position_id: posId,
+      });
+      setNotifiedSlotSuccess((prev) => ({ ...prev, [posId]: true }));
+      setMessage(res.message || `Sent direct WhatsApp notification to ${musicianName} (${posName})!`);
+      setTimeout(() => {
+        setNotifiedSlotSuccess((prev) => ({ ...prev, [posId]: false }));
+      }, 3000);
+    } catch (err) {
+      setError(err.message || `Failed to send WhatsApp notification to ${musicianName}`);
+    } finally {
+      setNotifyingSlot((prev) => ({ ...prev, [posId]: false }));
+    }
+  }
 
   const availCount = availability?.available?.length || 0;
   const declinedCount = availability?.declined?.length || 0;
@@ -97,7 +136,7 @@ export default function LineupReview({
       case 'declined':
         return <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">Declined</span>;
       default:
-        return <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">Suggested</span>;
+        return <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30">⏳ Pending Reply</span>;
     }
   }
 
@@ -304,21 +343,69 @@ export default function LineupReview({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOverrideClick(
-                          posId,
-                          posName,
-                          'primary',
-                          musicianId
-                        )
-                      }
-                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold border border-slate-200 dark:border-slate-700 transition-colors shrink-0 flex items-center space-x-1.5 cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 text-red-500" />
-                      <span>Change</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {hasAssigned && (
+                        <button
+                          type="button"
+                          onClick={() => handleNotifySingleMember(posId, posName, musicianId, musicianName)}
+                          disabled={Boolean(notifyingSlot[posId])}
+                          title={`Send WhatsApp notification ONLY to ${musicianName} (without messaging everyone else)`}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors flex items-center space-x-1 cursor-pointer ${
+                            notifiedSlotSuccess[posId]
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+                          }`}
+                        >
+                          {notifiedSlotSuccess[posId] ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Sent</span>
+                            </>
+                          ) : (
+                            <>
+                              <Send className="w-3.5 h-3.5" />
+                              <span>{notifyingSlot[posId] ? 'Sending...' : 'Notify'}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {hasAssigned && onOpenWhatsAppChat && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWhatsAppChat({ musicianId, name: musicianName })}
+                          title={`Open in-app WhatsApp chat with ${musicianName}`}
+                          className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOverrideClick(
+                            posId,
+                            posName,
+                            'primary',
+                            musicianId
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white text-xs font-semibold border border-slate-200 dark:border-slate-700 transition-colors flex items-center space-x-1.5 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-red-500" />
+                        <span>Change</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRole(posId, posName)}
+                        title={`Remove cancelled role ${posName} from this service`}
+                        className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

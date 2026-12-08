@@ -6,6 +6,7 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 
 const { runPendingReminderJob } = require('../src/services/cronService');
+const { listApprovals, approveAction } = require('../src/services/approvalService');
 const whatsappService = require('../src/services/whatsappService');
 
 describe('ServeSync 24h Automated WhatsApp Reminder Cron', () => {
@@ -60,10 +61,12 @@ describe('ServeSync 24h Automated WhatsApp Reminder Cron', () => {
     assert.ok(sentMessages[0].text.includes('Isaac David'));
     assert.ok(sentMessages[0].text.includes('Worship Leader'));
     assert.ok(sentMessages[0].text.includes('18h remaining'));
-    assert.ok(sentMessages[0].text.includes('test-token-123'));
+    assert.ok(sentMessages[0].text.includes('*YES*'));
+    assert.ok(sentMessages[0].text.includes('*NO*'));
+    assert.strictEqual(sentMessages[0].text.includes('test-token-123'), false);
   });
 
-  test('runPendingReminderJob dispatches reminder to pending primary volunteers within 24 hours', async () => {
+  test('runPendingReminderJob queues reminder for Admin approval and dispatches only after approval', async () => {
     // 1. Insert position
     const posRes = await dbClient.query(`
       INSERT INTO positions_template (id, name, ministry, sort_order)
@@ -98,25 +101,37 @@ describe('ServeSync 24h Automated WhatsApp Reminder Cron', () => {
       VALUES ('${svcId}', '${posId}', '${musId}', 'primary', 'pending')
     `);
 
-    // 5. Run reminder job
+    // 5. Run reminder job -> queued for Admin approval, NOT sent yet
     await runPendingReminderJob(dbClient);
+    assert.strictEqual(sentMessages.length, 0, 'Should NOT send WhatsApp reminder without Admin approval');
 
-    // Assert that Sarah received a reminder
+    const pending = await listApprovals(dbClient, 'pending');
+    assert.strictEqual(pending.length, 1);
+    assert.strictEqual(pending[0].action_type, 'whatsapp_24h_reminder');
+
+    // 6. Run reminder job again immediately -> deduplication prevents duplicate pending approval
+    await runPendingReminderJob(dbClient);
+    const pendingAfter = await listApprovals(dbClient, 'pending');
+    assert.strictEqual(pendingAfter.length, 1, 'Should NOT queue duplicate pending reminder');
+
+    // 7. Admin approves -> WhatsApp reminder is dispatched and logged
+    await approveAction(dbClient, pending[0].id, { id: null, name: 'Admin Isaac' });
+
     assert.strictEqual(sentMessages.length, 1);
     assert.strictEqual(sentMessages[0].to, '+60123456789');
     assert.ok(sentMessages[0].text.includes('Sarah Tan'));
     assert.ok(sentMessages[0].text.includes('Electric Guitar'));
 
-    // Assert audit logged in notifications_log
     const logRes = await dbClient.query(`
       SELECT * FROM notifications_log WHERE service_id = '${svcId}' AND type = 'whatsapp_24h_reminder'
     `);
     assert.strictEqual(logRes.rows.length, 1);
     assert.strictEqual(logRes.rows[0].metadata.musician_name, 'Sarah Tan');
 
-    // 6. Run reminder job again immediately -> deduplication prevents second send
+    // 8. Run reminder job again within 24h -> notifications_log prevents re-queueing
     await runPendingReminderJob(dbClient);
-    assert.strictEqual(sentMessages.length, 1, 'Should NOT send duplicate reminder within 24h');
+    const pendingFinal = await listApprovals(dbClient, 'pending');
+    assert.strictEqual(pendingFinal.length, 0, 'Should NOT re-queue reminder within 24h after sent');
   });
 
   test('does not remind volunteers who have already confirmed', async () => {

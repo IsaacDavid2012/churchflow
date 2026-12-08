@@ -41,7 +41,9 @@ export default function MediaAttachmentCard({ mediaUrl, mediaType, mediaName, me
 
       reader.onloadend = async () => {
         try {
-          const base64data = reader.result;
+          const rawResult = String(reader.result || '');
+          const base64data = rawResult.includes(',') ? rawResult.split(',')[1] : rawResult;
+          const cleanName = (mediaName || 'Imported_Setlist.sbp').replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
           const parsed = await api.parseSongbookBackup({
             fileBase64: base64data,
             fileName: mediaName || 'Imported_Setlist.sbp',
@@ -57,13 +59,15 @@ export default function MediaAttachmentCard({ mediaUrl, mediaType, mediaName, me
           }
 
           await api.importSongbookBackup({
-            songs,
-            setlists,
-            scope: 'user',
+            backupData: parsed,
+            targetOwnerType: 'user',
+            strategy: 'overwrite',
+            createSetlist: Boolean(setlists.length > 0 || songs.length > 1),
+            setlistName: setlists[0]?.name || parsed.name || cleanName,
           });
 
           setImported(true);
-          alert(`🎉 Successfully imported ${songs.length} song(s) and ${setlists.length} setlist(s) into your SongBook library!`);
+          alert(`🎉 Successfully imported ${songs.length} song(s)${setlists.length > 0 ? ` and ${setlists.length} setlist(s)` : ''} into your SongBook library!`);
         } catch (e) {
           alert('Import error: ' + (e.message || 'Failed to import SBP'));
         } finally {
@@ -98,10 +102,10 @@ export default function MediaAttachmentCard({ mediaUrl, mediaType, mediaName, me
         </div>
         <div className="relative w-full aspect-video bg-black">
           <iframe
-            src={`https://www.youtube.com/embed/${ytid}?autoplay=1&rel=0`}
+            src={`https://www.youtube.com/embed/${ytid}?autoplay=0&rel=0`}
             title={mediaName || 'Jesus My Rock Live Stream'}
             className="w-full h-full border-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
           />
         </div>

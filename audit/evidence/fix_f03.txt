@@ -1,0 +1,918 @@
+TAP version 13
+# Subtest: F-03: Express Route Table Coverage & RBAC/IDOR Guard
+    # Subtest: All Express API routes are enumerated and critical RBAC/IDOR boundaries hold
+    ok 1 - All Express API routes are enumerated and critical RBAC/IDOR boundaries hold
+      ---
+      duration_ms: 143.364578
+      type: 'test'
+      ...
+    1..1
+ok 1 - F-03: Express Route Table Coverage & RBAC/IDOR Guard
+  ---
+  duration_ms: 354.239337
+  type: 'suite'
+  ...
+1..1
+# tests 1
+# suites 1
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 713.412238
+
+> servesync-backend@1.0.0 test
+> NODE_ENV=test node --test tests/**/*.test.js
+
+TAP version 13
+# [Cron] Queued 1 deadline promotion(s) for Admin approval.
+# Subtest: Admin Approval Queue Governance
+    # Subtest: Deadline auto-promotion is queued for Admin approval and only executes after approveAction
+    ok 1 - Deadline auto-promotion is queued for Admin approval and only executes after approveAction
+      ---
+      duration_ms: 620.280204
+      type: 'test'
+      ...
+# [Cron] Queued 1 deadline promotion(s) for Admin approval.
+    # Subtest: Rejecting an approval marks it rejected without mutating the roster
+    ok 2 - Rejecting an approval marks it rejected without mutating the roster
+      ---
+      duration_ms: 196.975312
+      type: 'test'
+      ...
+    1..2
+ok 1 - Admin Approval Queue Governance
+  ---
+  duration_ms: 820.086111
+  type: 'suite'
+  ...
+# Subtest: F-01: Auth Hardening (15m HS256 JWT, DB Status/Role/Version, Refresh Rotation & Logout)
+    # Subtest: Disabled user old JWT is immediately rejected with 401
+    ok 1 - Disabled user old JWT is immediately rejected with 401
+      ---
+      duration_ms: 789.293252
+      type: 'test'
+      ...
+    # Subtest: Deleted user old JWT is immediately rejected with 401
+    ok 2 - Deleted user old JWT is immediately rejected with 401
+      ---
+      duration_ms: 270.187718
+      type: 'test'
+      ...
+    # Subtest: Role downgrade takes effect immediately on existing JWT
+    ok 3 - Role downgrade takes effect immediately on existing JWT
+      ---
+      duration_ms: 257.741504
+      type: 'test'
+      ...
+    # Subtest: alg:none, tampered, and wrong-secret JWTs are rejected with 401
+    ok 4 - alg:none, tampered, and wrong-secret JWTs are rejected with 401
+      ---
+      duration_ms: 189.181258
+      type: 'test'
+      ...
+    # Subtest: Refresh token rotation, reuse family revocation, and /auth/logout
+    ok 5 - Refresh token rotation, reuse family revocation, and /auth/logout
+      ---
+      duration_ms: 1042.337902
+      type: 'test'
+      ...
+    1..5
+ok 2 - F-01: Auth Hardening (15m HS256 JWT, DB Status/Role/Version, Refresh Rotation & Logout)
+  ---
+  duration_ms: 2566.581148
+  type: 'suite'
+  ...
+# Subtest: WhatsApp Community Architecture & Ministry Team Chat Space
+    # Subtest: General Announcements RBAC: Only Admin and Pastor can post announcements, members are blocked
+    ok 1 - General Announcements RBAC: Only Admin and Pastor can post announcements, members are blocked
+      ---
+      duration_ms: 418.098492
+      type: 'test'
+      ...
+    # Subtest: General Announcements CRUD: Pastor posts broadcast, members view, admin deletes
+    ok 2 - General Announcements CRUD: Pastor posts broadcast, members view, admin deletes
+      ---
+      duration_ms: 146.155254
+      type: 'test'
+      ...
+    # Subtest: General Church Chat: Any church member can chat, messages contain sender_role
+    ok 3 - General Church Chat: Any church member can chat, messages contain sender_role
+      ---
+      duration_ms: 128.960638
+      type: 'test'
+      ...
+    # Subtest: Ministry Team Chat Space: Real group chat without AI bot
+    ok 4 - Ministry Team Chat Space: Real group chat without AI bot
+      ---
+      duration_ms: 116.71095
+      type: 'test'
+      ...
+    # Subtest: Universal Assignment Rule: Ministry leader selected from People directory links leader_id
+    ok 5 - Universal Assignment Rule: Ministry leader selected from People directory links leader_id
+      ---
+      duration_ms: 74.705382
+      type: 'test'
+      ...
+    # Subtest: Volunteer Onboarding (/join): Creates login password and active member user
+    ok 6 - Volunteer Onboarding (/join): Creates login password and active member user
+      ---
+      duration_ms: 264.67618
+      type: 'test'
+      ...
+    1..6
+ok 3 - WhatsApp Community Architecture & Ministry Team Chat Space
+  ---
+  duration_ms: 1156.584175
+  type: 'suite'
+  ...
+# Subtest: F-04: Startup Env Validation & Timing-Safe Token Comparison
+    # Subtest: validateEnv throws when required secrets are missing in production
+    ok 1 - validateEnv throws when required secrets are missing in production
+      ---
+      duration_ms: 2.207062
+      type: 'test'
+      ...
+    # Subtest: validateEnv throws when JWT_SECRET or WA_INTERNAL_TOKEN is under 32 chars
+    ok 2 - validateEnv throws when JWT_SECRET or WA_INTERNAL_TOKEN is under 32 chars
+      ---
+      duration_ms: 0.324198
+      type: 'test'
+      ...
+    # Subtest: validateEnv succeeds with strong secrets in production
+    ok 3 - validateEnv succeeds with strong secrets in production
+      ---
+      duration_ms: 0.276084
+      type: 'test'
+      ...
+    # Subtest: timingSafeBearerMatch compares tokens in constant time
+    ok 4 - timingSafeBearerMatch compares tokens in constant time
+      ---
+      duration_ms: 0.579677
+      type: 'test'
+      ...
+    1..4
+ok 4 - F-04: Startup Env Validation & Timing-Safe Token Comparison
+  ---
+  duration_ms: 5.992991
+  type: 'suite'
+  ...
+# Subtest: Media Attachments (< 10MB) and Direct SongBook Export to Ministry Hub
+    # Subtest: Strict 10MB Size Limit Validation
+    ok 1 - Strict 10MB Size Limit Validation
+      ---
+      duration_ms: 515.10218
+      type: 'test'
+      ...
+    # Subtest: Media Type Detection for Photos, Videos, SBP Archives, and PDFs
+    ok 2 - Media Type Detection for Photos, Videos, SBP Archives, and PDFs
+      ---
+      duration_ms: 116.200728
+      type: 'test'
+      ...
+    # Subtest: Database Storage: General & Ministry Chat/Announcements store media fields
+    ok 3 - Database Storage: General & Ministry Chat/Announcements store media fields
+      ---
+      duration_ms: 124.044953
+      type: 'test'
+      ...
+    # Subtest: SongBook Direct Share: Generates genuine .sbp or PDF and inserts into Ministry Chat
+    ok 4 - SongBook Direct Share: Generates genuine .sbp or PDF and inserts into Ministry Chat
+      ---
+      duration_ms: 115.511755
+      type: 'test'
+      ...
+    1..4
+ok 5 - Media Attachments (< 10MB) and Direct SongBook Export to Ministry Hub
+  ---
+  duration_ms: 874.100406
+  type: 'suite'
+  ...
+# Subtest: Ministry Classroom, Manager Assignment & Unified Users RBAC
+    # Subtest: Classroom Announcements RBAC: Only Managers, Pastors, and Admins can post announcements
+    ok 1 - Classroom Announcements RBAC: Only Managers, Pastors, and Admins can post announcements
+      ---
+      duration_ms: 453.888083
+      type: 'test'
+      ...
+    # Subtest: Manager Assignment RBAC: Managers will be assigned strictly by Pastors and Admins
+    ok 2 - Manager Assignment RBAC: Managers will be assigned strictly by Pastors and Admins
+      ---
+      duration_ms: 91.994619
+      type: 'test'
+      ...
+    # Subtest: Unified Role Switching RBAC: Only Admin can change user roles
+    ok 3 - Unified Role Switching RBAC: Only Admin can change user roles
+      ---
+      duration_ms: 95.385538
+      type: 'test'
+      ...
+    # Subtest: Classroom Database Ops: Inserts announcements, assigns members, and saves chat history
+    ok 4 - Classroom Database Ops: Inserts announcements, assigns members, and saves chat history
+      ---
+      duration_ms: 112.360959
+      type: 'test'
+      ...
+    1..4
+ok 6 - Ministry Classroom, Manager Assignment & Unified Users RBAC
+  ---
+  duration_ms: 760.051642
+  type: 'suite'
+  ...
+# Subtest: Ministries Management & Member Read-Only RBAC
+    # Subtest: RBAC Rule: Members are strictly read-only for Ministries
+    ok 1 - RBAC Rule: Members are strictly read-only for Ministries
+      ---
+      duration_ms: 435.822175
+      type: 'test'
+      ...
+    # Subtest: RBAC Rule: Only Admin & Pastor can delete Ministries (Managers & Members blocked)
+    ok 2 - RBAC Rule: Only Admin & Pastor can delete Ministries (Managers & Members blocked)
+      ---
+      duration_ms: 73.169314
+      type: 'test'
+      ...
+    # Subtest: Ministries CRUD: Creates, updates, queries with leader_phone, and soft deletes
+    ok 3 - Ministries CRUD: Creates, updates, queries with leader_phone, and soft deletes
+      ---
+      duration_ms: 121.964089
+      type: 'test'
+      ...
+    1..3
+ok 7 - Ministries Management & Member Read-Only RBAC
+  ---
+  duration_ms: 634.088059
+  type: 'suite'
+  ...
+# Subtest: All 8 New Features + WhatsApp Parity
+    # Subtest: 1. Blackout Dates: Skips unavailable volunteer in autoShuffle and supports WhatsApp AWAY command
+    ok 1 - 1. Blackout Dates: Skips unavailable volunteer in autoShuffle and supports WhatsApp AWAY command
+      ---
+      duration_ms: 665.377738
+      type: 'test'
+      ...
+    # Subtest: 2. Peer Swap Workflow: Teammate accepts -> queues Admin Approval -> Admin approves swap
+    ok 2 - 2. Peer Swap Workflow: Teammate accepts -> queues Admin Approval -> Admin approves swap
+      ---
+      duration_ms: 244.474502
+      type: 'test'
+      ...
+    # Subtest: 3. Rehearsal Scheduling + WhatsApp REHEARSAL YES/NO
+    ok 3 - 3. Rehearsal Scheduling + WhatsApp REHEARSAL YES/NO
+      ---
+      duration_ms: 168.957233
+      type: 'test'
+      ...
+    # Subtest: 4. Service-Type Templates, Analytics, Practice Tracks & 1-Click Audit Undo
+    ok 4 - 4. Service-Type Templates, Analytics, Practice Tracks & 1-Click Audit Undo
+      ---
+      duration_ms: 144.360408
+      type: 'test'
+      ...
+    1..4
+ok 8 - All 8 New Features + WhatsApp Parity
+  ---
+  duration_ms: 1226.564398
+  type: 'suite'
+  ...
+# Subtest: Volunteer Onboarding, Username Creation & Malaysian Phone (+60)
+    # Subtest: Malaysian Phone Normalization handles all local formats seamlessly to +60
+    ok 1 - Malaysian Phone Normalization handles all local formats seamlessly to +60
+      ---
+      duration_ms: 469.844277
+      type: 'test'
+      ...
+    # Subtest: Volunteer sets explicit username during onboarding and stores +60 normalized phone
+    ok 2 - Volunteer sets explicit username during onboarding and stores +60 normalized phone
+      ---
+      duration_ms: 237.4544
+      type: 'test'
+      ...
+    # Subtest: Login flexibility: User can authenticate via Username, First Name, Full Name, or Phone
+    ok 3 - Login flexibility: User can authenticate via Username, First Name, Full Name, or Phone
+      ---
+      duration_ms: 815.350755
+      type: 'test'
+      ...
+    1..3
+ok 9 - Volunteer Onboarding, Username Creation & Malaysian Phone (+60)
+  ---
+  duration_ms: 1525.882034
+  type: 'suite'
+  ...
+# Subtest: F-03: Express Route Table Coverage & RBAC/IDOR Guard
+    # Subtest: All Express API routes are enumerated and critical RBAC/IDOR boundaries hold
+    ok 1 - All Express API routes are enumerated and critical RBAC/IDOR boundaries hold
+      ---
+      duration_ms: 297.763999
+      type: 'test'
+      ...
+    1..1
+ok 10 - F-03: Express Route Table Coverage & RBAC/IDOR Guard
+  ---
+  duration_ms: 837.051278
+  type: 'suite'
+  ...
+# Subtest: F-02: Real PostgreSQL 16 Concurrency, Locking & Rollback Tests
+ok 11 - F-02: Real PostgreSQL 16 Concurrency, Locking & Rollback Tests # SKIP
+  ---
+  duration_ms: 2.112487
+  type: 'suite'
+  ...
+# Subtest: ServeSync 24h Automated WhatsApp Reminder Cron
+    # Subtest: sendVolunteerReminderNudge constructs a warm, personalized 24h nudge
+    ok 1 - sendVolunteerReminderNudge constructs a warm, personalized 24h nudge
+      ---
+      duration_ms: 472.986841
+      type: 'test'
+      ...
+# [Cron] Queued 1 24h WhatsApp reminder(s) for Admin approval.
+    # Subtest: runPendingReminderJob queues reminder for Admin approval and dispatches only after approval
+    ok 2 - runPendingReminderJob queues reminder for Admin approval and dispatches only after approval
+      ---
+      duration_ms: 273.090203
+      type: 'test'
+      ...
+    # Subtest: does not remind volunteers who have already confirmed
+    ok 3 - does not remind volunteers who have already confirmed
+      ---
+      duration_ms: 122.670727
+      type: 'test'
+      ...
+    1..3
+ok 12 - ServeSync 24h Automated WhatsApp Reminder Cron
+  ---
+  duration_ms: 871.716509
+  type: 'suite'
+  ...
+# Subtest: Remove Members Admin-Only RBAC & Directory Sync
+    # Subtest: RBAC Rule: Remove members can strictly ONLY be done by Admin
+    ok 1 - RBAC Rule: Remove members can strictly ONLY be done by Admin
+      ---
+      duration_ms: 415.050954
+      type: 'test'
+      ...
+    # Subtest: Directory Member Removal: Deactivates member, unenrolls from ministries, and syncs counts
+    ok 2 - Directory Member Removal: Deactivates member, unenrolls from ministries, and syncs counts
+      ---
+      duration_ms: 121.787313
+      type: 'test'
+      ...
+    # Subtest: Ministry-Specific Member Removal: Removes person from ministry group and decrements count
+    ok 3 - Ministry-Specific Member Removal: Removes person from ministry group and decrements count
+      ---
+      duration_ms: 93.618584
+      type: 'test'
+      ...
+    # Subtest: Ministry Hub Query: Never returns inactive/removed musicians even if residual row existed
+    ok 4 - Ministry Hub Query: Never returns inactive/removed musicians even if residual row existed
+      ---
+      duration_ms: 73.662292
+      type: 'test'
+      ...
+    # Subtest: Client API Contract: deletePerson, deleteMusician, and removeMinistryMember are functions
+    ok 5 - Client API Contract: deletePerson, deleteMusician, and removeMinistryMember are functions
+      ---
+      duration_ms: 76.579653
+      type: 'test'
+      ...
+    1..5
+ok 13 - Remove Members Admin-Only RBAC & Directory Sync
+  ---
+  duration_ms: 783.309875
+  type: 'suite'
+  ...
+# Subtest: SongBook Pro (.sbp) ZIP Archive & Lead Sheet PDF Engine
+    # Subtest: correctly maps between musical keys and SongBook Pro key integers
+    ok 1 - correctly maps between musical keys and SongBook Pro key integers
+      ---
+      duration_ms: 2.244152
+      type: 'test'
+      ...
+    # Subtest: creates an authentic .sbp zip archive with dataFile.txt and dataFile.hash
+    ok 2 - creates an authentic .sbp zip archive with dataFile.txt and dataFile.hash
+      ---
+      duration_ms: 32.839259
+      type: 'test'
+      ...
+    # Subtest: correctly parses existing church SongBook Pro .sbp file from disk
+    ok 3 - correctly parses existing church SongBook Pro .sbp file from disk
+      ---
+      duration_ms: 12.850322
+      type: 'test'
+      ...
+    # Subtest: transposes chords and displays setlist override key in printable booklet HTML
+    ok 4 - transposes chords and displays setlist override key in printable booklet HTML
+      ---
+      duration_ms: 1.930064
+      type: 'test'
+      ...
+    # Subtest: renders clean HTML chord chart and printable booklet HTML for PDF export
+    ok 5 - renders clean HTML chord chart and printable booklet HTML for PDF export
+      ---
+      duration_ms: 0.829305
+      type: 'test'
+      ...
+    1..5
+ok 14 - SongBook Pro (.sbp) ZIP Archive & Lead Sheet PDF Engine
+  ---
+  duration_ms: 54.159744
+  type: 'suite'
+  ...
+# Subtest: Dynamic Service Types Management
+    # Subtest: Lists all configured service types ordered by sort_order and name
+    ok 1 - Lists all configured service types ordered by sort_order and name
+      ---
+      duration_ms: 396.8482
+      type: 'test'
+      ...
+    # Subtest: Creates a new custom service type with default time
+    ok 2 - Creates a new custom service type with default time
+      ---
+      duration_ms: 86.511466
+      type: 'test'
+      ...
+    # Subtest: Prevents deleting the last remaining service type as a safeguard
+    ok 3 - Prevents deleting the last remaining service type as a safeguard
+      ---
+      duration_ms: 104.820976
+      type: 'test'
+      ...
+    # Subtest: Deletes a service type when multiple exist
+    ok 4 - Deletes a service type when multiple exist
+      ---
+      duration_ms: 64.288344
+      type: 'test'
+      ...
+    1..4
+ok 15 - Dynamic Service Types Management
+  ---
+  duration_ms: 655.841213
+  type: 'suite'
+  ...
+# Subtest: ServeSync Auto-Shuffle & Fairness Engine
+    # Subtest: Fairness Ranking: never-served musicians rank before recently served musicians
+    ok 1 - Fairness Ranking: never-served musicians rank before recently served musicians
+      ---
+      duration_ms: 487.953023
+      type: 'test'
+      ...
+    # Subtest: Tie-breaking: Equal days-since-served breaks ties by confirmed count then alphabetical
+    ok 2 - Tie-breaking: Equal days-since-served breaks ties by confirmed count then alphabetical
+      ---
+      duration_ms: 69.54653
+      type: 'test'
+      ...
+    # Subtest: Empty Eligible Pool Handling: Handles positions with zero qualified musicians gracefully
+    ok 3 - Empty Eligible Pool Handling: Handles positions with zero qualified musicians gracefully
+      ---
+      duration_ms: 96.928926
+      type: 'test'
+      ...
+    # Subtest: Auto-Shuffle: Assigns Primary and Backup accurately and avoids double-booking
+    ok 4 - Auto-Shuffle: Assigns Primary and Backup accurately and avoids double-booking
+      ---
+      duration_ms: 111.666118
+      type: 'test'
+      ...
+    # Subtest: Live Re-shuffle / Backup Auto-Promotion: Primary decline promotes backup and selects new backup
+    ok 5 - Live Re-shuffle / Backup Auto-Promotion: Primary decline promotes backup and selects new backup
+      ---
+      duration_ms: 84.798247
+      type: 'test'
+      ...
+    # Subtest: Concurrent Availability Writes: Row-level safety test
+    ok 6 - Concurrent Availability Writes: Row-level safety test
+      ---
+      duration_ms: 61.823914
+      type: 'test'
+      ...
+    # Subtest: Worship Leader Exclusion: Worship leader is not auto-assigned to instrument positions
+    ok 7 - Worship Leader Exclusion: Worship leader is not auto-assigned to instrument positions
+      ---
+      duration_ms: 64.2357
+      type: 'test'
+      ...
+    # Subtest: Deadline & Timezone Handling: Accurately checks hours threshold and auto-promotes
+    ok 8 - Deadline & Timezone Handling: Accurately checks hours threshold and auto-promotes
+      ---
+      duration_ms: 69.988101
+      type: 'test'
+      ...
+    # Subtest: Jesus My Rock Church Roster: Auto-schedules 1 person per slot & automatically replaces on decline
+    ok 9 - Jesus My Rock Church Roster: Auto-schedules 1 person per slot & automatically replaces on decline
+      ---
+      duration_ms: 115.338221
+      type: 'test'
+      ...
+    # Subtest: Worship Leader Lineup Sync: Chosen worship leader automatically populates Worship Leader lineup position without duplicate
+    ok 10 - Worship Leader Lineup Sync: Chosen worship leader automatically populates Worship Leader lineup position without duplicate
+      ---
+      duration_ms: 69.411086
+      type: 'test'
+      ...
+    # Subtest: Deadline Auto-Promotion: Properly parses 12-hour AM/PM service_time and respects future vs past deadlines
+    ok 11 - Deadline Auto-Promotion: Properly parses 12-hour AM/PM service_time and respects future vs past deadlines
+      ---
+      duration_ms: 54.056611
+      type: 'test'
+      ...
+    1..11
+ok 16 - ServeSync Auto-Shuffle & Fairness Engine
+  ---
+  duration_ms: 1289.249685
+  type: 'suite'
+  ...
+# Subtest: ServeSync RBAC & Auth Foundation
+    # Subtest: Role permission helper: Admin has global access, others checked strictly
+    ok 1 - Role permission helper: Admin has global access, others checked strictly
+      ---
+      duration_ms: 0.244289
+      type: 'test'
+      ...
+    # Subtest: JWT Token Generation & Verification: Access and Refresh tokens work with claims
+    ok 2 - JWT Token Generation & Verification: Access and Refresh tokens work with claims
+      ---
+      duration_ms: 4.450915
+      type: 'test'
+      ...
+    1..2
+ok 17 - ServeSync RBAC & Auth Foundation
+  ---
+  duration_ms: 4.856459
+  type: 'suite'
+  ...
+# Subtest: Social Media Home Feed, Multi-Destination Hub Cross-Posting & 20MB Multi-Media
+    # Subtest: Strict 20MB Size Limit & Up to 10 Photos Validation
+    ok 1 - Strict 20MB Size Limit & Up to 10 Photos Validation
+      ---
+      duration_ms: 405.31526
+      type: 'test'
+      ...
+    # Subtest: Authoring RBAC: Pastor, Admin, and Manager can post; Member is strictly blocked
+    ok 2 - Authoring RBAC: Pastor, Admin, and Manager can post; Member is strictly blocked
+      ---
+      duration_ms: 74.030141
+      type: 'test'
+      ...
+    # Subtest: Cross-Posting: destination "both" creates feed post and syncs to ministry_announcements
+    ok 3 - Cross-Posting: destination "both" creates feed post and syncs to ministry_announcements
+      ---
+      duration_ms: 86.067204
+      type: 'test'
+      ...
+    # Subtest: Social Reactions: Like toggle, unique constraint, and like count tracking
+    ok 4 - Social Reactions: Like toggle, unique constraint, and like count tracking
+      ---
+      duration_ms: 75.633437
+      type: 'test'
+      ...
+    # Subtest: Social Comments: Registered member comments, views thread, and author/admin deletes
+    ok 5 - Social Comments: Registered member comments, views thread, and author/admin deletes
+      ---
+      duration_ms: 68.971236
+      type: 'test'
+      ...
+    # Subtest: Event Posts: Persists and queries event_date and event_location
+    ok 6 - Event Posts: Persists and queries event_date and event_location
+      ---
+      duration_ms: 59.35463
+      type: 'test'
+      ...
+    1..6
+ok 18 - Social Media Home Feed, Multi-Destination Hub Cross-Posting & 20MB Multi-Media
+  ---
+  duration_ms: 772.865632
+  type: 'suite'
+  ...
+# Subtest: SongBook Pro Standalone Integration Engine
+    # Subtest: checkHealth verifies connection to live SongBook Pro service
+    ok 1 - checkHealth verifies connection to live SongBook Pro service
+      ---
+      duration_ms: 42.340691
+      type: 'test'
+      ...
+    # Subtest: getSongs retrieves songs and filters accurately by search query
+    ok 2 - getSongs retrieves songs and filters accurately by search query
+      ---
+      duration_ms: 147.00923
+      type: 'test'
+      ...
+    # Subtest: getSongById retrieves complete song with ChordPro content
+    ok 3 - getSongById retrieves complete song with ChordPro content
+      ---
+      duration_ms: 135.243541
+      type: 'test'
+      ...
+    # Subtest: getSetlists and getSetlistById retrieves church worship sets
+    ok 4 - getSetlists and getSetlistById retrieves church worship sets
+      ---
+      duration_ms: 73.978854
+      type: 'test'
+      ...
+    # Subtest: getStats returns total songs, setlists, and distinct artists
+    ok 5 - getStats returns total songs, setlists, and distinct artists
+      ---
+      duration_ms: 56.854488
+      type: 'test'
+      ...
+    1..5
+ok 19 - SongBook Pro Standalone Integration Engine
+  ---
+  duration_ms: 458.604692
+  type: 'suite'
+  ...
+# Subtest: SongBook Pro User Scoping & Online Search Engine
+    # Subtest: getUserContext resolves distinct identities for Isaac and Cynthia
+    ok 1 - getUserContext resolves distinct identities for Isaac and Cynthia
+      ---
+      duration_ms: 111.269293
+      type: 'test'
+      ...
+    # Subtest: getMyProfile returns user-specific personal song counts
+    ok 2 - getMyProfile returns user-specific personal song counts
+      ---
+      duration_ms: 144.191969
+      type: 'test'
+      ...
+    # Subtest: getSongs respects user scope and returns user-specific library
+    ok 3 - getSongs respects user scope and returns user-specific library
+      ---
+      duration_ms: 81.99684
+      type: 'test'
+      ...
+    # Subtest: searchOnline queries UltimateGuitar and WorshipTogether successfully
+    ok 4 - searchOnline queries UltimateGuitar and WorshipTogether successfully
+      ---
+      duration_ms: 429.612109
+      type: 'test'
+      ...
+    # Subtest: fetchOnlineSong retrieves chord sheet and converts into ChordPro
+    ok 5 - fetchOnlineSong retrieves chord sheet and converts into ChordPro
+      ---
+      duration_ms: 1124.091628
+      type: 'test'
+      ...
+    # Subtest: parseBackup parses raw ChordPro text into song structure
+    ok 6 - parseBackup parses raw ChordPro text into song structure
+      ---
+      duration_ms: 2.382987
+      type: 'test'
+      ...
+    1..6
+ok 20 - SongBook Pro User Scoping & Online Search Engine
+  ---
+  duration_ms: 1897.399346
+  type: 'suite'
+  ...
+# Subtest: Volunteer Self-Onboarding & 4-Tier Staff RBAC
+    # Subtest: Roles Normalization maps legacy aliases to standard 4 roles
+    ok 1 - Roles Normalization maps legacy aliases to standard 4 roles
+      ---
+      duration_ms: 370.142741
+      type: 'test'
+      ...
+    # Subtest: Role Hierarchy orders Admin > Pastor > Manager > Member
+    ok 2 - Role Hierarchy orders Admin > Pastor > Manager > Member
+      ---
+      duration_ms: 46.614268
+      type: 'test'
+      ...
+    # Subtest: Public Volunteer Onboarding inserts member with toggled roles
+    ok 3 - Public Volunteer Onboarding inserts member with toggled roles
+      ---
+      duration_ms: 65.987348
+      type: 'test'
+      ...
+    # Subtest: Service Deletion Permission allows Admin & Pastor, blocks Manager & Member
+    ok 4 - Service Deletion Permission allows Admin & Pastor, blocks Manager & Member
+      ---
+      duration_ms: 47.093492
+      type: 'test'
+      ...
+    1..4
+ok 21 - Volunteer Self-Onboarding & 4-Tier Staff RBAC
+  ---
+  duration_ms: 533.096272
+  type: 'suite'
+  ...
+# Subtest: Dummy-Proof WhatsApp Command Center for Admins, Pastors & Leaders
+    # Subtest: 1. Leader/Admin/Pastor vs. Volunteer Differentiation: Leaders can use Command Center AND confirm their own YES/NO serving slots without conflict
+    ok 1 - 1. Leader/Admin/Pastor vs. Volunteer Differentiation: Leaders can use Command Center AND confirm their own YES/NO serving slots without conflict
+      ---
+      duration_ms: 521.578759
+      type: 'test'
+      ...
+    # Subtest: 2. Option 1D: Pick Specific Roles by Number generates custom mini-template with ONLY those roles
+    ok 2 - 2. Option 1D: Pick Specific Roles by Number generates custom mini-template with ONLY those roles
+      ---
+      duration_ms: 123.808652
+      type: 'test'
+      ...
+    # Subtest: 3. Two-Step Preview & SEND + Typo Forgiveness + Self-Assignment + Blank Role Exclusion
+    ok 3 - 3. Two-Step Preview & SEND + Typo Forgiveness + Self-Assignment + Blank Role Exclusion
+      ---
+      duration_ms: 145.15293
+      type: 'test'
+      ...
+    # Subtest: 4. Duplicate First-Name Disambiguation (Daniel Joshua vs Daniel Raj) & Real-Time Leader Push Updates
+    ok 4 - 4. Duplicate First-Name Disambiguation (Daniel Joshua vs Daniel Raj) & Real-Time Leader Push Updates
+      ---
+      duration_ms: 168.230378
+      type: 'test'
+      ...
+    1..4
+ok 22 - Dummy-Proof WhatsApp Command Center for Admins, Pastors & Leaders
+  ---
+  duration_ms: 961.779766
+  type: 'suite'
+  ...
+# Subtest: WhatsApp YES/NO Reply Confirmation, Single-Person Notify & Isaac-Only WhatsApp Hub
+    # Subtest: 1. Outbound RSVP, Reminder, and Promotion messages instruct YES/NO replies and omit confirmation links
+    ok 1 - 1. Outbound RSVP, Reminder, and Promotion messages instruct YES/NO replies and omit confirmation links
+      ---
+      duration_ms: 408.478747
+      type: 'test'
+      ...
+    # Subtest: 2. Strict YES/yes/Yes replies confirm assignment & availability, while non-YES/NO replies prompt user to reply YES or NO
+    ok 2 - 2. Strict YES/yes/Yes replies confirm assignment & availability, while non-YES/NO replies prompt user to reply YES or NO
+      ---
+      duration_ms: 201.263111
+      type: 'test'
+      ...
+    # Subtest: 3. Strict NO/no/No reply declines assignment and queues backup promotion for Admin approval
+    ok 3 - 3. Strict NO/no/No reply declines assignment and queues backup promotion for Admin approval
+      ---
+      duration_ms: 161.032793
+      type: 'test'
+      ...
+    # Subtest: 4. Single-person schedule notification messages ONLY the targeted person
+    ok 4 - 4. Single-person schedule notification messages ONLY the targeted person
+      ---
+      duration_ms: 47.143987
+      type: 'test'
+      ...
+    # Subtest: 5. Strict Isaac-Only Admin RBAC blocks all other users (including other admins and pastors)
+    ok 5 - 5. Strict Isaac-Only Admin RBAC blocks all other users (including other admins and pastors)
+      ---
+      duration_ms: 28.32302
+      type: 'test'
+      ...
+    1..5
+ok 23 - WhatsApp YES/NO Reply Confirmation, Single-Person Notify & Isaac-Only WhatsApp Hub
+  ---
+  duration_ms: 848.796841
+  type: 'suite'
+  ...
+# Subtest: YouTube Live Stream Detection, Auto-Posting & Member Notifications
+    # Subtest: 1. YouTube Video ID Parsing
+        # Subtest: Correctly extracts ID from standard watch URL
+        ok 1 - Correctly extracts ID from standard watch URL
+          ---
+          duration_ms: 364.47612
+          type: 'test'
+          ...
+        # Subtest: Correctly extracts ID from short youtu.be URL
+        ok 2 - Correctly extracts ID from short youtu.be URL
+          ---
+          duration_ms: 67.278208
+          type: 'test'
+          ...
+        # Subtest: Correctly extracts ID from live URL format
+        ok 3 - Correctly extracts ID from live URL format
+          ---
+          duration_ms: 49.985216
+          type: 'test'
+          ...
+        # Subtest: Correctly extracts ID from embed URL format
+        ok 4 - Correctly extracts ID from embed URL format
+          ---
+          duration_ms: 44.157305
+          type: 'test'
+          ...
+        # Subtest: Accepts raw 11-char video ID directly
+        ok 5 - Accepts raw 11-char video ID directly
+          ---
+          duration_ms: 38.568663
+          type: 'test'
+          ...
+        # Subtest: Returns null for invalid URLs or strings
+        ok 6 - Returns null for invalid URLs or strings
+          ---
+          duration_ms: 42.094313
+          type: 'test'
+          ...
+        1..6
+    ok 1 - 1. YouTube Video ID Parsing
+      ---
+      duration_ms: 608.83058
+      type: 'suite'
+      ...
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "Sunday Worship Service & Prophetic Word is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'LIVESVC2026',
+#   url: 'https://www.youtube.com/watch?v=LIVESVC2026'
+# }
+    # Subtest: 2. Manual Go Live & Feed Auto-Posting
+        # Subtest: manualTriggerGoLive pins post authored strictly by "Jesus My Rock"
+        ok 1 - manualTriggerGoLive pins post authored strictly by "Jesus My Rock"
+          ---
+          duration_ms: 230.570396
+          type: 'test'
+          ...
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "First Broadcast is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'LIVESVC2026',
+#   url: 'https://www.youtube.com/watch?v=LIVESVC2026'
+# }
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "Broadcast Reconnect is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'LIVESVC2026',
+#   url: 'https://www.youtube.com/watch?v=LIVESVC2026'
+# }
+        # Subtest: manualTriggerGoLive called again for existing video updates post rather than duplicate
+        ok 2 - manualTriggerGoLive called again for existing video updates post rather than duplicate
+          ---
+          duration_ms: 310.836631
+          type: 'test'
+          ...
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "JMR SUNDAY CELEBRATION SERVICE | 25 OCT 2026 is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'JMRSUNDAY01',
+#   url: 'https://www.youtube.com/watch?v=JMRSUNDAY01'
+# }
+        # Subtest: manualTriggerGoLive takes title and description together without artificial LIVE prefix
+        ok 3 - manualTriggerGoLive takes title and description together without artificial LIVE prefix
+          ---
+          duration_ms: 148.05478
+          type: 'test'
+          ...
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "Sunday Service is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'LIVESVC2026',
+#   url: 'https://www.youtube.com/watch?v=LIVESVC2026'
+# }
+        # Subtest: manualEndLive unpins post but keeps replay available in feed
+        ok 4 - manualEndLive unpins post but keeps replay available in feed
+          ---
+          duration_ms: 188.073889
+          type: 'test'
+          ...
+        1..4
+    ok 2 - 2. Manual Go Live & Feed Auto-Posting
+      ---
+      duration_ms: 878.20182
+      type: 'suite'
+      ...
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "Miracle Sunday Live is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'LIVESVC2026',
+#   url: 'https://www.youtube.com/watch?v=LIVESVC2026'
+# }
+    # Subtest: 3. Phone Notification (FCM) Integration
+        # Subtest: notifyChurchLiveStream logs notification and targets device tokens
+        ok 1 - notifyChurchLiveStream logs notification and targets device tokens
+          ---
+          duration_ms: 29.001784
+          type: 'test'
+          ...
+        1..1
+    ok 3 - 3. Phone Notification (FCM) Integration
+      ---
+      duration_ms: 29.189341
+      type: 'suite'
+      ...
+# [FCM Mock Dispatch] To: [fcm_token_mary_android_12345] | Title: "🔴 Jesus My Rock is LIVE!" | Body: "Sunday Service is streaming live now. Tap to watch and worship!" | Data: {
+#   type: 'youtube_live',
+#   videoId: 'LIVESVC2026',
+#   url: 'https://www.youtube.com/watch?v=LIVESVC2026'
+# }
+    # Subtest: 4. Comments & Interactive Engagement on Live Posts
+        # Subtest: Registered church members can post live comments on the live stream post
+        ok 1 - Registered church members can post live comments on the live stream post
+          ---
+          duration_ms: 136.43011
+          type: 'test'
+          ...
+        1..1
+    ok 4 - 4. Comments & Interactive Engagement on Live Posts
+      ---
+      duration_ms: 136.632577
+      type: 'suite'
+      ...
+    1..4
+ok 24 - YouTube Live Stream Detection, Auto-Posting & Member Notifications
+  ---
+  duration_ms: 1654.859532
+  type: 'suite'
+  ...
+1..24
+# tests 108
+# suites 28
+# pass 108
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3782.836092

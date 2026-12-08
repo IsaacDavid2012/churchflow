@@ -223,12 +223,25 @@ export default function PeopleManager({ currentUser }) {
   }
 
   async function handleDeletePerson(p) {
-    if (!window.confirm(`Are you sure you want to deactivate ${p.name}?`)) return;
+    if (!p || !p.id) {
+      alert('Invalid member selected for removal.');
+      return;
+    }
+    if (!isAdmin) {
+      alert('Only Admins have permission to remove members.');
+      return;
+    }
+    if (!window.confirm(`Are you sure you want to remove ${p.name} from the church directory? This action can only be done by an Admin.`)) return;
     try {
-      await api.deletePerson(p.id);
+      if (typeof api.deletePerson === 'function') {
+        await api.deletePerson(p.id);
+      } else if (typeof api.deleteMusician === 'function') {
+        await api.deleteMusician(p.id);
+      }
+      setIsPersonModalOpen(false);
       loadData();
     } catch (err) {
-      alert(err.message || 'Failed to deactivate member');
+      alert(err.message || 'Failed to remove member');
     }
   }
 
@@ -400,7 +413,7 @@ export default function PeopleManager({ currentUser }) {
                           <button
                             onClick={() => handleDeletePerson(person)}
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                            title="Deactivate"
+                            title="Remove Member (Admin only)"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -707,20 +720,34 @@ export default function PeopleManager({ currentUser }) {
                 </div>
               </div>
 
-              <div className="flex justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsPersonModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-lg shadow-red-600/20 cursor-pointer"
-                >
-                  {editingPerson ? 'Update Member' : 'Create Member'}
-                </button>
+              <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
+                <div>
+                  {editingPerson && isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePerson(editingPerson)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-950/60 border border-red-200 dark:border-red-900/50 flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Member</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center space-x-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsPersonModalOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-lg shadow-red-600/20 cursor-pointer"
+                  >
+                    {editingPerson ? 'Update Member' : 'Create Member'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

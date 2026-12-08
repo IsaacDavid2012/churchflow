@@ -1,0 +1,49 @@
+=== RBAC MATRIX ===
+GET /auth/users                               | A:200 P:200 Mg:403 L:403 Mb:403 Anon:401
+GET /approvals                                | A:200 P:403 Mg:403 L:403 Mb:403 Anon:401
+GET /approvals/audit                          | A:200 P:403 Mg:403 L:403 Mb:403 Anon:401
+POST /approvals/audit/fake/undo               | A:404 P:403 Mg:403 L:403 Mb:403 Anon:401
+GET /services                                 | A:200 P:200 Mg:200 L:200 Mb:200 Anon:401
+POST /services (create)                       | A:400 P:400 Mg:400 L:400 Mb:403 Anon:401
+POST /services/:id/override                   | A:400 P:400 Mg:400 L:400 Mb:403 Anon:401
+POST /services/:id/select-worship-leader      | A:200 P:200 Mg:200 L:200 Mb:403 Anon:401
+DELETE /services/:id/positions/:posId         | A:404 P:404 Mg:404 L:404 Mb:403 Anon:401
+GET /services/analytics/overview              | A:200 P:200 Mg:200 L:200 Mb:200 Anon:401
+POST /services/templates                      | A:400 P:400 Mg:400 L:400 Mb:403 Anon:401
+POST /services/:id/rehearsal                  | A:400 P:400 Mg:400 L:400 Mb:403 Anon:401
+GET /musicians                                | A:200 P:200 Mg:200 L:200 Mb:200 Anon:401
+DELETE /musicians/:id                         | A:404 P:403 Mg:403 L:403 Mb:403 Anon:401
+GET /musicians/:id/blackouts                  | A:200 P:200 Mg:200 L:200 Mb:200 Anon:401
+POST /musicians/:id/blackouts (IDOR check)    | A:201 P:201 Mg:201 L:201 Mb:201 Anon:401
+GET /whatsapp/status (Isaac only)             | A:403 P:403 Mg:403 L:403 Mb:403 Anon:401
+GET /songbook/songs/s1/practice-tracks        | A:200 P:200 Mg:200 L:200 Mb:200 Anon:401
+POST /songbook/songs/s1/practice-tracks       | A:201 P:201 Mg:201 L:201 Mb:201 Anon:401
+GET /feed                                     | A:200 P:200 Mg:200 L:200 Mb:200 Anon:200
+POST /feed                                    | A:201 P:201 Mg:201 L:201 Mb:403 Anon:401
+GET /church                                   | A:200 P:200 Mg:200 L:200 Mb:200 Anon:200
+PUT /church                                   | A:200 P:200 Mg:403 L:403 Mb:403 Anon:401
+
+=== MISMATCHES (RBAC/IDOR FINDINGS) ===
+[
+  {
+    "endpoint": "POST /musicians/:id/blackouts (IDOR check)",
+    "identity": "member",
+    "expected": 403,
+    "actual": 201
+  },
+  {
+    "endpoint": "POST /songbook/songs/s1/practice-tracks",
+    "identity": "member",
+    "expected": 403,
+    "actual": 201
+  },
+  {
+    "endpoint": "POST /feed",
+    "identity": "leader",
+    "expected": 403,
+    "actual": 201
+  }
+]
+
+=== MASS ASSIGNMENT CHECK ===
+Member calling POST /auth/register with role=admin: 403

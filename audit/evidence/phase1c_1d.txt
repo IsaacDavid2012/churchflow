@@ -1,0 +1,46 @@
+=== PHASE 1C: INPUT VALIDATION, SQLi, XSS ===
+SQLi in path param /services/:id: 500 { error: 'Failed to fetch service detail' }
+SQLi in query /approvals/audit?search=: 200 rows: 0
+Invalid date + object-for-string in blackout: 500 { error: 'Failed to save blackout date' }
+Negative BPM + javascript: URL in practice-tracks: 201 {
+  success: true,
+  track: {
+    id: 'af876d62-2b05-4dc0-a226-8b80addd1400',
+    song_id: 's1',
+    title: 'Test',
+    track_type: 'reference',
+    audio_url: 'javascript:alert(1)',
+    bpm: -999,
+    capo: 999,
+    created_by: 'Audit ADMIN',
+    created_at: '2026-12-08T20:33:35.750Z'
+  }
+}
+Stored XSS in POST /feed: 201 {
+  id: 'dc942ea7-7f6c-4bd7-bcc8-f05c0ae9f0e7',
+  author_id: 'c1d4d193-b0c9-4aad-ab2f-4f1336068afc',
+  author_name: 'Audit ADMIN',
+  author_role: 'admin',
+  post_type: 'announcement',
+  title: '<script>alert(1)</script>',
+  content: '<img src=x onerror=alert(1)>',
+  event_date: null,
+  event_location: null,
+  destination: 'home',
+  ministry_id: null,
+  media_url: null,
+  media_type: null,
+  media_name: null,
+  media_size: null,
+  media_attachments: [],
+  is_pinned: false,
+  likes_count: 0,
+  comments_count: 0,
+  created_at: '2026-12-08T20:33:35.763Z',
+  updated_at: '2026-12-08T20:33:35.763Z'
+}
+
+=== PHASE 1D: TRANSACTIONS & RACE CONDITIONS ===
+Parallel double-approve statuses: 200 200 (RACE BUG if both 200!)
+Parallel double-accept swap statuses: 200 200 (RACE BUG if both 200!)
+Parallel double-undo statuses: 200 200 (BUG if both 200!)

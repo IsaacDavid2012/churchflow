@@ -655,6 +655,16 @@
       renderPositions(DEFAULT_POSITIONS);
     }
 
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function renderPositions(posNames) {
       const grid = document.getElementById('rolesGrid');
       grid.innerHTML = '';
@@ -663,7 +673,7 @@
         chip.className = 'role-chip';
         chip.innerHTML = `
           <div class="chip-check">✓</div>
-          <span>${pos}</span>
+          <span>${escapeHtml(pos)}</span>
         `;
         chip.onclick = () => toggleRole(pos, chip);
         grid.appendChild(chip);

@@ -14,19 +14,32 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif',
+  'mp4', 'mov', 'm4v', '3gp', 'avi', 'mkv', 'webm',
+  'sbp', 'sbpbackup', 'pdf'
+]);
+
 // Multer storage for direct multipart uploads
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, uploadsDir),
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '';
-    const safeName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const ext = (path.extname(file.originalname) || '').toLowerCase();
+    const safeName = path.basename(file.originalname, path.extname(file.originalname)).replace(/[^a-zA-Z0-9_-]/g, '_');
     cb(null, `${uuidv4()}-${safeName}${ext}`);
   }
 });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 20 * 1024 * 1024 } // 20MB limit strictly enforced
+  limits: { fileSize: 20 * 1024 * 1024 }, // 20MB limit strictly enforced
+  fileFilter: (req, file, cb) => {
+    const ext = (path.extname(file.originalname || '') || '').toLowerCase().replace('.', '');
+    if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+      return cb(new Error('Unsupported file type. Allowed formats: images, videos, PDF, and SongBook (.sbp).'));
+    }
+    cb(null, true);
+  }
 });
 
 // Helper to determine media type from extension and mime
@@ -87,9 +100,13 @@ router.post('/upload', requireAuth, (req, res, next) => {
     }
 
     const mediaType = resolveMediaType(fileName, fileType);
-    const ext = path.extname(fileName) || '';
-    const safeBase = path.basename(fileName, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const diskFileName = `${uuidv4()}-${safeBase}${ext}`;
+    const ext = (path.extname(fileName) || '').toLowerCase();
+    const cleanExt = ext.replace('.', '');
+    if (cleanExt && !ALLOWED_UPLOAD_EXTENSIONS.has(cleanExt)) {
+      return res.status(400).json({ error: 'Unsupported file type. Allowed formats: images, videos, PDF, and SongBook (.sbp).' });
+    }
+    const safeBase = path.basename(fileName, path.extname(fileName)).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const diskFileName = `${uuidv4()}-${safeBase}${ext || '.bin'}`;
     const targetPath = path.join(uploadsDir, diskFileName);
 
     try {
@@ -114,7 +131,7 @@ router.post('/upload', requireAuth, (req, res, next) => {
 // ========================================================
 
 // GET /api/community/announcements
-router.get('/announcements', async (req, res, next) => {
+router.get('/announcements', requireAuth, async (req, res, next) => {
   try {
     const result = await db.query(`
       SELECT 
@@ -226,7 +243,7 @@ router.delete('/announcements/:id', requireAuth, async (req, res, next) => {
 // ========================================================
 
 // GET /api/community/chat - Get general church chat messages
-router.get('/chat', async (req, res, next) => {
+router.get('/chat', requireAuth, async (req, res, next) => {
   try {
     const result = await db.query(`
       SELECT 

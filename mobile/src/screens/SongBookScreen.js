@@ -24,39 +24,89 @@ import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
+import ChordDiagramModal from '../components/ChordDiagramModal';
+import YouTubeReferenceDrawer from '../components/YouTubeReferenceDrawer';
+import ProPresenterWifiModal from '../components/ProPresenterWifiModal';
+import SongHistoryModal from '../components/SongHistoryModal';
 
 const SHARP_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
-const KEY_OPTIONS = ['All', 'C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const FLAT_KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const MAJOR_KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const MINOR_KEYS = ['Cm', 'C#m', 'Dm', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Am', 'Bbm', 'Bm'];
+const ALL_SONG_KEYS = [...MAJOR_KEYS, ...MINOR_KEYS];
+const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#', Cb: 'B', Fb: 'E', 'E#': 'F', 'B#': 'C' };
+const FLAT_KEY_SET = new Set(['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Dm', 'Gm', 'Cm', 'Fm', 'Bbm', 'Ebm']);
+const KEY_OPTIONS = ['All', ...MAJOR_KEYS, 'Am', 'Bm', 'Cm', 'C#m', 'Dm', 'Em', 'Fm', 'F#m', 'Gm'];
+const NON_CHORD_WORDS = /^(Intro|Verse|Chorus|Bridge|Pre-?Chorus|Outro|Interlude|Instrumental|Solo|Tag|Ending|Vamp|Refrain|Coda|Turnaround|Hook|Spoken|Capo|Key|Tempo|Medley)(\b|\s|\d|:|-)/i;
 
-function transposeChord(chordStr, semitones) {
-  if (semitones === 0 || !chordStr) return chordStr;
-  const match = chordStr.match(/^([A-G][b#]?)(.*)$/);
-  if (!match) return chordStr;
-  const root = match[1];
-  const modifier = match[2] || '';
-
-  if (modifier.includes('/')) {
-    const parts = modifier.split('/');
-    return (
-      transposeChord(root + parts[0], semitones) +
-      '/' +
-      transposeChord(parts[1], semitones)
-    );
-  }
-
-  const normalized = FLAT_TO_SHARP[root] || root;
-  const idx = SHARP_KEYS.indexOf(normalized);
-  if (idx === -1) return chordStr;
-
-  let newIdx = (idx + semitones) % 12;
-  if (newIdx < 0) newIdx += 12;
-  return SHARP_KEYS[newIdx] + modifier;
+function parseKeyParts(keyStr) {
+  if (!keyStr || typeof keyStr !== 'string') return null;
+  const m = keyStr.trim().match(/^([A-G][b#]?)(m|min|minor)?$/i);
+  if (!m) return null;
+  const root = m[1].charAt(0).toUpperCase() + (m[1].slice(1) || '');
+  const norm = FLAT_TO_SHARP[root] || root;
+  const pc = SHARP_KEYS.indexOf(norm);
+  if (pc === -1) return null;
+  return { pc, isMinor: Boolean(m[2]), hasFlat: root.includes('b') };
 }
 
 function getTransposedKey(originalKey, semitones) {
-  if (semitones === 0 || !originalKey) return originalKey || 'C';
-  return transposeChord(originalKey, semitones);
+  const parts = parseKeyParts(originalKey);
+  if (!parts) return originalKey || 'C';
+  const shift = Number(semitones) || 0;
+  const newPc = ((parts.pc + shift) % 12 + 12) % 12;
+  return parts.isMinor ? MINOR_KEYS[newPc] : MAJOR_KEYS[newPc];
+}
+
+function getSemitoneDiff(fromKey, toKey) {
+  const a = parseKeyParts(fromKey);
+  const b = parseKeyParts(toKey);
+  if (!a || !b) return 0;
+  let diff = (b.pc - a.pc) % 12;
+  if (diff > 6) diff -= 12;
+  if (diff < -5) diff += 12;
+  return diff;
+}
+
+function transposeSingleChordToken(token, semitones, useFlats) {
+  const match = token.match(/^([A-G][b#]?)(.*)$/);
+  if (!match) return token;
+  const root = match[1];
+  const modifier = match[2] || '';
+  if (!/^(m|maj|min|dim|aug|sus|add|no|[0-9]|\/|\(|\+|-|$)/.test(modifier)) {
+    return token;
+  }
+  if (modifier.includes('/')) {
+    const slashIdx = modifier.indexOf('/');
+    const baseMod = modifier.slice(0, slashIdx);
+    const bassPart = modifier.slice(slashIdx + 1);
+    return (
+      transposeSingleChordToken(root + baseMod, semitones, useFlats) +
+      '/' +
+      transposeSingleChordToken(bassPart, semitones, useFlats)
+    );
+  }
+  const normalized = FLAT_TO_SHARP[root] || root;
+  const idx = SHARP_KEYS.indexOf(normalized);
+  if (idx === -1) return token;
+  const newIdx = ((idx + semitones) % 12 + 12) % 12;
+  return (useFlats ? FLAT_KEYS[newIdx] : SHARP_KEYS[newIdx]) + modifier;
+}
+
+function transposeChord(chordStr, semitones, baseKey = 'C') {
+  const shift = Number(semitones) || 0;
+  if (shift === 0 || !chordStr) return chordStr;
+  const trimmed = chordStr.trim();
+  if (!trimmed || NON_CHORD_WORDS.test(trimmed)) return chordStr;
+  const targetKey = getTransposedKey(baseKey, shift);
+  const useFlats = FLAT_KEY_SET.has(targetKey);
+  return chordStr.replace(
+    /([A-G][b#]?(?:m|maj|min|dim|aug|sus|add|no|[0-9]|\+|-|\(|\))*)(?:\/([A-G][b#]?))?/g,
+    (full, mainPart) => {
+      if (!mainPart) return full;
+      return transposeSingleChordToken(full, shift, useFlats);
+    }
+  );
 }
 
 const formatSetlistText = (setlist) => {
@@ -73,7 +123,8 @@ const formatSetlistText = (setlist) => {
     lines.push('• No songs in this setlist yet');
   } else {
     songs.forEach((s, idx) => {
-      const keyStr = s.key ? ` [Key ${s.key}]` : '';
+      const effKey = (setlist.songKeyOverrides && setlist.songKeyOverrides[s.id]) || s.targetKey || s.key;
+      const keyStr = effKey ? ` [Key ${effKey}]` : '';
       const tempoStr = s.tempo ? ` (${s.tempo} BPM)` : '';
       const artistStr = s.artist ? ` - ${s.artist}` : '';
       lines.push(`${idx + 1}. *${s.title}*${artistStr}${keyStr}${tempoStr}`);
@@ -105,6 +156,12 @@ export default function SongBookScreen({
   const [isReaderOpen, setIsReaderOpen] = useState(false);
   const [isReaderMenuOpen, setIsReaderMenuOpen] = useState(false);
   const [selectedSetlist, setSelectedSetlist] = useState(null);
+
+  // Interactive Features State
+  const [selectedChordModal, setSelectedChordModal] = useState(null);
+  const [youtubeModalSong, setYoutubeModalSong] = useState(null);
+  const [propresenterModalSetlist, setPropresenterModalSetlist] = useState(null);
+  const [historyModalSong, setHistoryModalSong] = useState(null);
 
   // Reader Controls
   const [semitones, setSemitones] = useState(0);
@@ -138,7 +195,7 @@ export default function SongBookScreen({
   const [importScope, setImportScope] = useState('user'); // 'user' | 'team'
   const [importAsSetlist, setImportAsSetlist] = useState(true);
   const [importSetlistName, setImportSetlistName] = useState('');
-  const [importStrategy, setImportStrategy] = useState('skip'); // 'skip' | 'overwrite'
+  const [importStrategy, setImportStrategy] = useState('overwrite'); // 'skip' | 'overwrite'
   const [committingImport, setCommittingImport] = useState(false);
 
   // Setlist Builder Modal State (Create & Edit)
@@ -228,7 +285,9 @@ export default function SongBookScreen({
     setSelectedSetlist(setlist);
     selectedSongRef.current = song;
     selectedSetlistRef.current = setlist;
-    setSemitones(0);
+    const overrideKey = setlist?.songKeyOverrides?.[song?.id] || song?.targetKey || null;
+    const initialSemitones = overrideKey ? getSemitoneDiff(song?.key || 'C', overrideKey) : 0;
+    setSemitones(initialSemitones);
     setIsAutoScrolling(false);
     setIsReaderOpen(true);
 
@@ -246,6 +305,9 @@ export default function SongBookScreen({
     try {
       const data = await api.getSongbookSong(song.id);
       setFullSong(data);
+      if (overrideKey && data?.key) {
+        setSemitones(getSemitoneDiff(data.key, overrideKey));
+      }
     } catch (err) {
       console.error('Failed to load song content:', err);
       if (!song?.content) {
@@ -304,6 +366,64 @@ export default function SongBookScreen({
 
   navigateSetlistRef.current = navigateSetlist;
 
+  const lastSwipeAtRef = useRef(0);
+  const touchSwipeOriginRef = useRef(null);
+
+  const triggerSwipeNavigate = (dir) => {
+    const now = Date.now();
+    if (now - lastSwipeAtRef.current < 400) return;
+    lastSwipeAtRef.current = now;
+    navigateSetlistRef.current?.(dir, true);
+  };
+
+  const handleReaderTouchStart = (e) => {
+    const ne = e?.nativeEvent;
+    const t = ne?.touches?.[0] || ne?.changedTouches?.[0] || ne;
+    if (!t || t.pageX == null) return;
+    touchSwipeOriginRef.current = {
+      startX: t.pageX,
+      startY: t.pageY,
+      lastX: t.pageX,
+      lastY: t.pageY,
+      triggered: false,
+    };
+  };
+
+  const handleReaderTouchMove = (e) => {
+    const cur = touchSwipeOriginRef.current;
+    if (!cur || cur.triggered) return;
+    const setlist = selectedSetlistRef.current;
+    if (!setlist?.songs || setlist.songs.length <= 1) return;
+    const ne = e?.nativeEvent;
+    const t = ne?.touches?.[0] || ne?.changedTouches?.[0] || ne;
+    if (!t || t.pageX == null) return;
+    cur.lastX = t.pageX;
+    cur.lastY = t.pageY;
+    const dx = cur.lastX - cur.startX;
+    const dy = cur.lastY - cur.startY;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      cur.triggered = true;
+      triggerSwipeNavigate(dx < 0 ? 1 : -1);
+    }
+  };
+
+  const handleReaderTouchEnd = (e) => {
+    const cur = touchSwipeOriginRef.current;
+    touchSwipeOriginRef.current = null;
+    if (!cur || cur.triggered) return;
+    const setlist = selectedSetlistRef.current;
+    if (!setlist?.songs || setlist.songs.length <= 1) return;
+    const ne = e?.nativeEvent;
+    const t = ne?.changedTouches?.[0] || ne?.touches?.[0] || ne;
+    const endX = (t && t.pageX != null) ? t.pageX : cur.lastX;
+    const endY = (t && t.pageY != null) ? t.pageY : cur.lastY;
+    const dx = endX - cur.startX;
+    const dy = endY - cur.startY;
+    if (Math.abs(dx) > 35 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      triggerSwipeNavigate(dx < 0 ? 1 : -1);
+    }
+  };
+
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
@@ -314,7 +434,7 @@ export default function SongBookScreen({
         if (!setlist?.songs || setlist.songs.length <= 1) return false;
         const absDx = Math.abs(gestureState.dx);
         const absDy = Math.abs(gestureState.dy);
-        return absDx > 15 && absDx > absDy * 1.5;
+        return absDx > 12 && absDx > absDy * 1.2;
       },
 
       onMoveShouldSetPanResponderCapture: (evt, gestureState) => {
@@ -322,10 +442,21 @@ export default function SongBookScreen({
         if (!setlist?.songs || setlist.songs.length <= 1) return false;
         const absDx = Math.abs(gestureState.dx);
         const absDy = Math.abs(gestureState.dy);
-        return absDx > 18 && absDx > absDy * 1.5;
+        return absDx > 14 && absDx > absDy * 1.25;
       },
 
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: () => {},
+      onPanResponderMove: (evt, gestureState) => {
+        const setlist = selectedSetlistRef.current;
+        if (!setlist?.songs || setlist.songs.length <= 1) return;
+        const dx = gestureState.dx;
+        const dy = gestureState.dy;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          triggerSwipeNavigate(dx < 0 ? 1 : -1);
+        }
+      },
 
       onPanResponderRelease: (evt, gestureState) => {
         const setlist = selectedSetlistRef.current;
@@ -335,40 +466,81 @@ export default function SongBookScreen({
         const vx = gestureState.vx;
         const absDx = Math.abs(dx);
 
-        const isQuickFlick = absDx > 30 && Math.abs(vx) > 0.12;
-        const isDrag = absDx > 55;
+        const isQuickFlick = absDx > 24 && Math.abs(vx) > 0.08;
+        const isDrag = absDx > 42;
 
         if (isQuickFlick || isDrag) {
-          if (dx < 0) {
-            // Swiped Left -> Advance to Next Song
-            navigateSetlistRef.current?.(1, true);
-          } else {
-            // Swiped Right -> Back to Previous Song
-            navigateSetlistRef.current?.(-1, true);
-          }
+          triggerSwipeNavigate(dx < 0 ? 1 : -1);
         }
       },
 
-      onPanResponderTerminate: () => {},
+      onPanResponderTerminate: (evt, gestureState) => {
+        const setlist = selectedSetlistRef.current;
+        if (!setlist?.songs || setlist.songs.length <= 1) return;
+        const dx = gestureState?.dx || 0;
+        const dy = gestureState?.dy || 0;
+        if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          triggerSwipeNavigate(dx < 0 ? 1 : -1);
+        }
+      },
     })
   ).current;
 
-  const handleShareSetlist = async (setlist) => {
-    if (!setlist) return;
+  // --- Export Setlist as ProPresenter Playlist (.proPlaylist) / Single Song (.pro) ---
+  const handleExportProPresenter = (item, type = 'setlist') => {
+    if (!item) return;
+    const isSetlist = type === 'setlist';
+    const name = (isSetlist ? item.name : item.title) || 'Worship_Set';
+
+    Alert.alert(
+      isSetlist ? `Export ${name} (ProPresenter Playlist)` : `Export ${name} (ProPresenter 7)`,
+      isSetlist
+        ? 'Export as one ProPresenter playlist with each song as its own item.'
+        : 'Export as a standalone ProPresenter presentation.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Send to Ministry Hub / Chat',
+          onPress: () => openShareToMinistryModal(item, type, 'pro'),
+        },
+        {
+          text: isSetlist ? 'Share / Save .proPlaylist' : 'Share / Save .pro File',
+          onPress: () => performDirectExportPro(item, type),
+        },
+      ]
+    );
+  };
+
+  const performDirectExportPro = async (item, type = 'setlist') => {
+    if (!item) return;
     try {
-      let fullSet = setlist;
-      if (!Array.isArray(setlist.songs) || setlist.songs.length === 0) {
-        fullSet = await api.getSongbookSetlist(setlist.id);
-      }
-      const text = formatSetlistText(fullSet);
-      await Share.share({
-        title: `Worship Setlist: ${fullSet.name || 'Setlist'}`,
-        message: text,
+      const isSetlist = type === 'setlist';
+      const name = (isSetlist ? item.name : item.title) || 'Worship_Set';
+      const cleanName = name.replace(/[/\\?%*:|"<>]/g, '_');
+      const downloadUrl = isSetlist ? api.getSongbookSetlistProUrl(item.id) : api.getSongbookSongProUrl(item.id);
+      const token = api.accessToken;
+      const ext = isSetlist ? 'proPlaylist' : 'pro';
+
+      const fileUri = `${FileSystem.cacheDirectory}${cleanName}.${ext}`;
+      const downloadRes = await FileSystem.downloadAsync(downloadUrl, fileUri, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-    } catch (err) {
-      if (err.message && !err.message.includes('dismissed')) {
-        Alert.alert('Share Error', err.message || 'Could not share setlist');
+
+      if (downloadRes.status && downloadRes.status >= 400) {
+        throw new Error(`Export failed (server responded with status ${downloadRes.status})`);
       }
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(downloadRes.uri, {
+          mimeType: 'application/octet-stream',
+          dialogTitle: `Share ${cleanName}.${ext}`,
+          UTI: 'public.data',
+        });
+      } else {
+        Alert.alert('ProPresenter Export Ready', `File saved to ${downloadRes.uri}`);
+      }
+    } catch (err) {
+      Alert.alert('Export Error', err.message || 'Failed to export ProPresenter file');
     }
   };
 
@@ -382,7 +554,7 @@ export default function SongBookScreen({
   const handlePickSbpFile = async () => {
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['*/*', 'application/octet-stream', 'application/zip'],
+        type: '*/*',
         copyToCacheDirectory: true,
       });
 
@@ -408,16 +580,22 @@ export default function SongBookScreen({
       let fileBase64 = null;
       let fileName = customFileName || 'Imported.sbp';
 
-      if (uri.startsWith('content://') || uri.startsWith('file://')) {
+      if (!customFileName && uri) {
+        const segments = uri.split('/');
+        const rawLast = decodeURIComponent(segments[segments.length - 1] || 'Imported.sbp');
+        if (rawLast && !rawLast.startsWith('content:')) {
+          fileName = rawLast;
+        }
+      }
+
+      try {
         fileBase64 = await FileSystem.readAsStringAsync(uri, {
           encoding: FileSystem.EncodingType.Base64,
         });
-        if (!customFileName) {
-          const segments = uri.split('/');
-          fileName = decodeURIComponent(segments[segments.length - 1] || 'Imported.sbp');
-        }
-      } else {
-        fileBase64 = await FileSystem.readAsStringAsync(uri, {
+      } catch (readErr) {
+        const tempUri = `${FileSystem.cacheDirectory}sbp_import_${Date.now()}.sbp`;
+        await FileSystem.copyAsync({ from: uri, to: tempUri });
+        fileBase64 = await FileSystem.readAsStringAsync(tempUri, {
           encoding: FileSystem.EncodingType.Base64,
         });
       }
@@ -426,8 +604,9 @@ export default function SongBookScreen({
         throw new Error('Could not read file data');
       }
 
+      const cleanBase64 = fileBase64.replace(/^data:[^;]+;base64,/, '').trim();
       const parsed = await api.parseSongbookBackup({
-        fileBase64,
+        fileBase64: cleanBase64,
         fileName,
       });
 
@@ -824,6 +1003,22 @@ export default function SongBookScreen({
         setIsAddSongModalOpen(false);
         return true;
       }
+      if (selectedChordModal) {
+        setSelectedChordModal(null);
+        return true;
+      }
+      if (youtubeModalSong) {
+        setYoutubeModalSong(null);
+        return true;
+      }
+      if (historyModalSong) {
+        setHistoryModalSong(null);
+        return true;
+      }
+      if (propresenterModalSetlist) {
+        setPropresenterModalSetlist(null);
+        return true;
+      }
       if (isReaderOpen) {
         setIsAutoScrolling(false);
         setIsReaderOpen(false);
@@ -843,6 +1038,10 @@ export default function SongBookScreen({
     isSetlistBuilderOpen,
     isImportModalOpen,
     isAddSongModalOpen,
+    selectedChordModal,
+    youtubeModalSong,
+    historyModalSong,
+    propresenterModalSetlist,
     isReaderOpen,
     activeTab,
   ]);
@@ -999,7 +1198,11 @@ export default function SongBookScreen({
 
         while ((match = regex.exec(line)) !== null) {
           parts.push({
-            chord: transposeChord(match[1], semitones),
+            chord: transposeChord(
+              match[1],
+              semitones,
+              fullSong?.key || selectedSong?.key || 'C'
+            ),
             text: match[2] || '',
           });
         }
@@ -1008,9 +1211,16 @@ export default function SongBookScreen({
           <View key={idx} style={styles.chordLineContainer}>
             {parts.map((p, pIdx) => (
               <View key={pIdx} style={styles.chordPair}>
-                <Text style={[styles.chordText, { fontSize: fontSize * 0.9, color: colors.chord }]}>
-                  {p.chord || ' '}
-                </Text>
+                <TouchableOpacity
+                  activeOpacity={p.chord ? 0.6 : 1}
+                  onPress={() => p.chord && setSelectedChordModal(p.chord.trim())}
+                  disabled={!p.chord}
+                  hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                >
+                  <Text style={[styles.chordText, { fontSize: fontSize * 0.9, color: colors.chord }]}>
+                    {p.chord || ' '}
+                  </Text>
+                </TouchableOpacity>
                 <Text style={[styles.lyricText, { fontSize, color: colors.text }]}>
                   {p.text || ' '}
                 </Text>
@@ -1037,7 +1247,7 @@ export default function SongBookScreen({
       <View style={[styles.header, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
         <View style={styles.headerTitleRow}>
           <View>
-            <Text style={[styles.title, { color: colors.text }]}>SongBook</Text>
+            <Text style={[styles.title, { color: colors.text }]}>SongBook <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>v1.4</Text></Text>
             <Text style={[styles.subTitle, { color: colors.subText }]}>
               {profile?.songbookUsername ? `Signed in as ${profile.songbookUsername}` : 'Worship Songs & Chords'}
             </Text>
@@ -1306,6 +1516,22 @@ export default function SongBookScreen({
                 {/* Setlist Actions Row */}
                 <View style={[styles.setlistActionsRow, { borderTopColor: colors.border }]}>
                   <TouchableOpacity
+                    style={[
+                      styles.setlistActionBtn,
+                      {
+                        backgroundColor: isDark ? 'rgba(234, 88, 12, 0.2)' : '#fff7ed',
+                        borderColor: '#ea580c',
+                        borderWidth: StyleSheet.hairlineWidth,
+                      },
+                    ]}
+                    onPress={() => handleExportProPresenter(item, 'setlist')}
+                  >
+                    <Ionicons name="easel" size={13} color="#ea580c" />
+                    <Text style={[styles.setlistActionText, { color: '#ea580c', fontWeight: '800' }]}>ProPresenter</Text>
+                  </TouchableOpacity>
+
+
+                  <TouchableOpacity
                     style={styles.setlistActionBtn}
                     onPress={() => handleExportSbp(item, 'setlist')}
                   >
@@ -1323,18 +1549,10 @@ export default function SongBookScreen({
 
                   <TouchableOpacity
                     style={styles.setlistActionBtn}
-                    onPress={() => openShareToMinistryModal(item, 'setlist', 'sbp')}
+                    onPress={() => openShareToMinistryModal(item, 'setlist', 'pro')}
                   >
                     <Ionicons name="chatbubbles-outline" size={13} color="#9333ea" />
-                    <Text style={[styles.setlistActionText, { color: '#9333ea' }]}>Hub / Chat</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.setlistActionBtn}
-                    onPress={() => handleShareSetlist(item)}
-                  >
-                    <Ionicons name="logo-whatsapp" size={13} color="#16a34a" />
-                    <Text style={[styles.setlistActionText, { color: '#16a34a' }]}>Text</Text>
+                    <Text style={[styles.setlistActionText, { color: '#9333ea' }]}>Hub</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -1383,9 +1601,19 @@ export default function SongBookScreen({
               activeOpacity={0.7}
             >
               <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>
-                  {item.title}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={[styles.songTitle, { color: colors.text, flex: 1 }]} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  {Boolean(item.youtubeUrl) && (
+                    <Ionicons name="logo-youtube" size={13} color="#dc2626" />
+                  )}
+                  {Boolean(item.playCount && item.playCount > 0) && (
+                    <View style={{ paddingHorizontal: 5, paddingVertical: 1, borderRadius: 6, backgroundColor: 'rgba(99, 102, 241, 0.15)' }}>
+                      <Text style={{ fontSize: 9.5, fontWeight: '800', color: '#6366f1' }}>{item.playCount}x</Text>
+                    </View>
+                  )}
+                </View>
                 <Text style={[styles.songArtist, { color: colors.subText }]} numberOfLines={1}>
                   {item.artist || 'Unknown Artist'}
                 </Text>
@@ -1465,10 +1693,38 @@ export default function SongBookScreen({
             {/* Auto-Scroll Toggle */}
             <TouchableOpacity
               onPress={() => setIsAutoScrolling(!isAutoScrolling)}
-              style={[styles.slimScrollBtn, { backgroundColor: isAutoScrolling ? '#ef4444' : colors.primaryLight }]}
+              style={[styles.slimScrollBtn, { backgroundColor: isAutoScrolling ? '#ef4444' : colors.primaryLight, marginRight: 4 }]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
               <Ionicons name={isAutoScrolling ? 'pause' : 'play'} size={14} color={isAutoScrolling ? '#fff' : colors.primary} />
+            </TouchableOpacity>
+
+            {/* YouTube Original Song Reference */}
+            <TouchableOpacity
+              onPress={() => setYoutubeModalSong(fullSong || selectedSong)}
+              style={[
+                styles.slimScrollBtn,
+                (fullSong?.youtubeUrl || selectedSong?.youtubeUrl)
+                  ? { backgroundColor: '#fee2e2' }
+                  : { backgroundColor: colors.primaryLight },
+                { marginRight: 4 },
+              ]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons
+                name="logo-youtube"
+                size={14}
+                color={(fullSong?.youtubeUrl || selectedSong?.youtubeUrl) ? '#dc2626' : colors.primary}
+              />
+            </TouchableOpacity>
+
+            {/* Song Service History & Fatigue */}
+            <TouchableOpacity
+              onPress={() => setHistoryModalSong(fullSong || selectedSong)}
+              style={[styles.slimScrollBtn, { backgroundColor: colors.primaryLight, marginRight: 4 }]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="time-outline" size={14} color="#6366f1" />
             </TouchableOpacity>
 
             {/* Action Menu (...) */}
@@ -1523,7 +1779,7 @@ export default function SongBookScreen({
               </TouchableOpacity>
             </View>
 
-            {/* Quick Action Icons: PDF, SBP, Hub */}
+            {/* Quick Action Icons: PDF, SBP, ProPresenter, Hub */}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <TouchableOpacity
                 onPress={() => handleExportPdf(selectedSetlist || selectedSong, selectedSetlist ? 'setlist' : 'song')}
@@ -1542,6 +1798,14 @@ export default function SongBookScreen({
               </TouchableOpacity>
 
               <TouchableOpacity
+                onPress={() => handleExportProPresenter(selectedSetlist || selectedSong, selectedSetlist ? 'setlist' : 'song')}
+                style={[styles.slimActionIconBtn, { backgroundColor: '#ffedd5' }]}
+              >
+                <Ionicons name="easel" size={13} color="#ea580c" />
+                <Text style={[styles.slimActionIconText, { color: '#ea580c' }]}>Pro</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
                 onPress={() => openShareToMinistryModal(selectedSetlist || selectedSong, selectedSetlist ? 'setlist' : 'song')}
                 style={[styles.slimActionIconBtn, { backgroundColor: '#f3e8ff' }]}
               >
@@ -1552,25 +1816,116 @@ export default function SongBookScreen({
           </View>
 
           {/* Sheet Body with Left/Right Swipe Navigation for Setlists */}
-          <View style={{ flex: 1 }} {...panResponder.panHandlers}>
+          <View
+            style={{ flex: 1 }}
+            onTouchStart={handleReaderTouchStart}
+            onTouchMove={handleReaderTouchMove}
+            onTouchEnd={handleReaderTouchEnd}
+            onTouchCancel={handleReaderTouchEnd}
+          >
             <ScrollView
               ref={scrollRef}
               style={styles.sheetScroll}
-              contentContainerStyle={styles.sheetContent}
+              contentContainerStyle={[styles.sheetContent, { flexGrow: 1 }]}
+              onTouchStart={handleReaderTouchStart}
+              onTouchMove={handleReaderTouchMove}
+              onTouchEnd={handleReaderTouchEnd}
+              onTouchCancel={handleReaderTouchEnd}
               onScroll={(e) => {
                 scrollOffsetRef.current = e.nativeEvent.contentOffset.y;
               }}
               scrollEventThrottle={16}
             >
-              {loadingSong ? (
-                <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-                  <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={{ marginTop: 8, fontSize: 12, color: colors.subText }}>Loading chords...</Text>
-                </View>
-              ) : (
-                renderChordProLines(fullSong?.content || selectedSong?.content)
-              )}
+              <View
+                style={{ flex: 1, minHeight: '100%' }}
+                {...panResponder.panHandlers}
+              >
+                {loadingSong ? (
+                  <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={{ marginTop: 8, fontSize: 12, color: colors.subText }}>Loading chords...</Text>
+                  </View>
+                ) : (
+                  renderChordProLines(fullSong?.content || selectedSong?.content)
+                )}
+              </View>
             </ScrollView>
+
+            {/* Bottom Setlist Performance Navigation Bar */}
+            {selectedSetlist && Array.isArray(selectedSetlist.songs) && selectedSetlist.songs.length > 1 && (() => {
+              const curIdx = selectedSetlist.songs.findIndex(
+                (s) => s?.id === selectedSong?.id || (s?.id != null && s?.id == selectedSong?.id) || s?.title === selectedSong?.title
+              );
+              const prevSong = curIdx > 0 ? selectedSetlist.songs[curIdx - 1] : null;
+              const nextSong = curIdx >= 0 && curIdx < selectedSetlist.songs.length - 1 ? selectedSetlist.songs[curIdx + 1] : null;
+              return (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    backgroundColor: colors.card,
+                    borderTopWidth: 1,
+                    borderTopColor: colors.border,
+                  }}
+                  onTouchStart={handleReaderTouchStart}
+                  onTouchMove={handleReaderTouchMove}
+                  onTouchEnd={handleReaderTouchEnd}
+                  onTouchCancel={handleReaderTouchEnd}
+                >
+                  <TouchableOpacity
+                    onPress={() => navigateSetlist(-1, true)}
+                    disabled={!prevSong}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 10,
+                      backgroundColor: prevSong ? colors.primaryLight : colors.inputBg,
+                      opacity: prevSong ? 1 : 0.4,
+                    }}
+                  >
+                    <Ionicons name="chevron-back" size={16} color={prevSong ? colors.primary : colors.subText} />
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: prevSong ? colors.primary : colors.subText }}>
+                      Prev
+                    </Text>
+                  </TouchableOpacity>
+
+                  <View style={{ alignItems: 'center', flex: 1, paddingHorizontal: 8 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: colors.text }} numberOfLines={1}>
+                      {selectedSetlist.name} • {curIdx + 1} / {selectedSetlist.songs.length}
+                    </Text>
+                    <Text style={{ fontSize: 10, color: colors.subText }} numberOfLines={1}>
+                      {nextSong ? `Next: ${nextSong.title}` : 'End of setlist'} (Swipe ◄ ►)
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={() => navigateSetlist(1, true)}
+                    disabled={!nextSong}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 12,
+                      paddingVertical: 7,
+                      borderRadius: 10,
+                      backgroundColor: nextSong ? colors.primary : colors.inputBg,
+                      opacity: nextSong ? 1 : 0.4,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: nextSong ? '#ffffff' : colors.subText }}>
+                      Next
+                    </Text>
+                    <Ionicons name="chevron-forward" size={16} color={nextSong ? '#ffffff' : colors.subText} />
+                  </TouchableOpacity>
+                </View>
+              );
+            })()}
 
             {/* Floating Swipe Feedback Banner */}
             {swipeToast && (
@@ -1586,6 +1941,37 @@ export default function SongBookScreen({
               </View>
             )}
           </View>
+
+          {/* In-Reader Overlays (rendered inside isReaderOpen Modal so Android displays them on top) */}
+          <ChordDiagramModal
+            visible={Boolean(selectedChordModal)}
+            chord={selectedChordModal}
+            onClose={() => setSelectedChordModal(null)}
+            isDark={isDark}
+          />
+
+          <YouTubeReferenceDrawer
+            visible={Boolean(youtubeModalSong)}
+            song={youtubeModalSong}
+            onClose={() => setYoutubeModalSong(null)}
+            isDark={isDark}
+            onUpdateYoutubeUrl={(songId, url) => {
+              setSongs(prev => prev.map(s => s.id === songId ? { ...s, youtubeUrl: url } : s));
+              if (selectedSong?.id === songId) setSelectedSong(prev => ({ ...prev, youtubeUrl: url }));
+              if (fullSong?.id === songId) setFullSong(prev => ({ ...prev, youtubeUrl: url }));
+            }}
+          />
+
+
+          <SongHistoryModal
+            visible={Boolean(historyModalSong)}
+            song={historyModalSong}
+            onClose={() => setHistoryModalSong(null)}
+            isDark={isDark}
+            onHistoryUpdated={() => {
+              fetchLibrary(activeTab);
+            }}
+          />
         </SafeAreaView>
       </Modal>
 
@@ -1638,6 +2024,22 @@ export default function SongBookScreen({
                 <Text style={{ fontSize: 11, color: colors.subText }}>SongBook Pro format with 1-tap import</Text>
               </View>
             </TouchableOpacity>
+
+            {/* Export ProPresenter 7 */}
+            <TouchableOpacity
+              style={styles.readerMenuItem}
+              onPress={() => {
+                setIsReaderMenuOpen(false);
+                handleExportProPresenter(selectedSetlist || selectedSong, selectedSetlist ? 'setlist' : 'song');
+              }}
+            >
+              <Ionicons name="easel-outline" size={20} color="#ea580c" />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.readerMenuItemText, { color: colors.text }]}>Export ProPresenter 7 (.pro)</Text>
+                <Text style={{ fontSize: 11, color: colors.subText }}>Master presentation with all songs & blank transitions</Text>
+              </View>
+            </TouchableOpacity>
+
 
             {/* Send to Ministry Hub */}
             <TouchableOpacity
@@ -1736,7 +2138,7 @@ export default function SongBookScreen({
                 Key:
               </Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                {SHARP_KEYS.map((k) => (
+                {ALL_SONG_KEYS.map((k) => (
                   <TouchableOpacity
                     key={k}
                     style={[
@@ -2063,9 +2465,9 @@ export default function SongBookScreen({
                     </View>
 
                     {/* Key override picker */}
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxWidth: 110 }}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxWidth: 120 }}>
                       <View style={{ flexDirection: 'row', gap: 2 }}>
-                        {SHARP_KEYS.slice(0, 7).map((k) => (
+                        {(parseKeyParts(song.key)?.isMinor ? MINOR_KEYS : MAJOR_KEYS).map((k) => (
                           <TouchableOpacity
                             key={k}
                             style={[
@@ -2331,39 +2733,64 @@ export default function SongBookScreen({
 
               {/* STEP 3: Format Selection */}
               <Text style={[styles.inputLabel, { color: colors.subText }]}>3. EXPORT FORMAT</Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+              <View style={{ gap: 8, marginBottom: 12 }}>
+                <TouchableOpacity
+                  style={[
+                    styles.shareOptionCard,
+                    shareFormat === 'pro' && { borderColor: '#ea580c', backgroundColor: isDark ? 'rgba(234, 88, 12, 0.15)' : '#fff7ed' },
+                    { borderColor: colors.border, backgroundColor: colors.card, flexDirection: 'row', alignItems: 'center', gap: 10 },
+                  ]}
+                  onPress={() => setShareFormat('pro')}
+                >
+                  <Ionicons name="easel" size={20} color="#ea580c" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.shareOptionTitle, { color: shareFormat === 'pro' ? '#ea580c' : colors.text, marginTop: 0 }]}>
+                      ProPresenter 7 ({shareItemType === 'setlist' ? '.proPlaylist' : '.pro'})
+                    </Text>
+                    <Text style={[styles.shareOptionSub, { color: colors.subText }]}>
+                      {shareItemType === 'setlist'
+                        ? 'Full playlist bundle with each song as its own item for Media Team'
+                        : 'Standalone ProPresenter presentation for Media Team'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
                 <TouchableOpacity
                   style={[
                     styles.shareOptionCard,
                     shareFormat === 'sbp' && { borderColor: colors.primary, backgroundColor: colors.primaryLight },
-                    { borderColor: colors.border, backgroundColor: colors.card },
+                    { borderColor: colors.border, backgroundColor: colors.card, flexDirection: 'row', alignItems: 'center', gap: 10 },
                   ]}
                   onPress={() => setShareFormat('sbp')}
                 >
-                  <Ionicons name="musical-notes" size={18} color={shareFormat === 'sbp' ? colors.primary : colors.subText} />
-                  <Text style={[styles.shareOptionTitle, { color: shareFormat === 'sbp' ? colors.primary : colors.text }]}>
-                    .sbp Archive
-                  </Text>
-                  <Text style={[styles.shareOptionSub, { color: colors.subText }]}>
-                    SongBook Pro format with 1-tap import for musicians
-                  </Text>
+                  <Ionicons name="musical-notes" size={20} color={colors.primary} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.shareOptionTitle, { color: shareFormat === 'sbp' ? colors.primary : colors.text, marginTop: 0 }]}>
+                      .sbp Archive (SongBook Pro)
+                    </Text>
+                    <Text style={[styles.shareOptionSub, { color: colors.subText }]}>
+                      SongBook Pro format with 1-tap import for musicians
+                    </Text>
+                  </View>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   style={[
                     styles.shareOptionCard,
                     shareFormat === 'pdf' && { borderColor: '#0284c7', backgroundColor: isDark ? '#082f49' : '#e0f2fe' },
-                    { borderColor: colors.border, backgroundColor: colors.card },
+                    { borderColor: colors.border, backgroundColor: colors.card, flexDirection: 'row', alignItems: 'center', gap: 10 },
                   ]}
                   onPress={() => setShareFormat('pdf')}
                 >
-                  <Ionicons name="document-text" size={18} color={shareFormat === 'pdf' ? '#0284c7' : colors.subText} />
-                  <Text style={[styles.shareOptionTitle, { color: shareFormat === 'pdf' ? '#0284c7' : colors.text }]}>
-                    2-Column PDF
-                  </Text>
-                  <Text style={[styles.shareOptionSub, { color: colors.subText }]}>
-                    Clean 2-column printable lead sheet booklet
-                  </Text>
+                  <Ionicons name="document-text" size={20} color={shareFormat === 'pdf' ? '#0284c7' : colors.subText} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.shareOptionTitle, { color: shareFormat === 'pdf' ? '#0284c7' : colors.text, marginTop: 0 }]}>
+                      2-Column PDF
+                    </Text>
+                    <Text style={[styles.shareOptionSub, { color: colors.subText }]}>
+                      Clean 2-column printable lead sheet booklet
+                    </Text>
+                  </View>
                 </TouchableOpacity>
               </View>
 
@@ -2407,6 +2834,7 @@ export default function SongBookScreen({
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
     </View>
   );
 }

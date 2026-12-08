@@ -1,0 +1,42 @@
+=== DOCKER GITLEAKS ===
+61fdfd7c0175: Pull complete
+a43ab0c74cc4: Pull complete
+Digest: sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+Status: Downloaded newer image for zricethezav/gitleaks:latest
+Finding:     const upcomingServiceToken = '[1;3;mjesus-my-rock-sun-10am[0m'
+Secret:      [1;3;mjesus-my-rock-sun-10am[0m
+RuleID:      generic-api-key
+Entropy:     3.697846
+File:        backend/src/db/seed.js
+Line:        263
+Commit:      150846d7fcd823d7919e6dce8c939c5f3d0a7344
+Author:      IsaacDavid2012
+Email:       isaacdavid2012@users.noreply.github.com
+Date:        2026-09-14T18:25:53Z
+Fingerprint: 150846d7fcd823d7919e6dce8c939c5f3d0a7344:backend/src/db/seed.js:generic-api-key:263
+Link:        https://github.com/IsaacDavid2012/churchflow/blob/150846d7fcd823d7919e6dce8c939c5f3d0a7344/backend/src/db/seed.js#L263
+
+[90m8:57PM[0m [32mINF[0m [1m57 commits scanned.[0m
+[90m8:57PM[0m [32mINF[0m [1mscanned ~4687040 bytes (4.69 MB) in 6.66s[0m
+[90m8:57PM[0m [33mWRN[0m [1mleaks found: 1[0m
+=== DOCKER TRIVY FS ===
+│             │ CVE-2026-140249 │          │          │                   │               │ node-tar is a tar archive manipulation library for Node.js. │
+│             │                 │          │          │                   │               │ From 7.5.5 ......                                           │
+│             │                 │          │          │                   │               │ https://avd.aquasec.com/nvd/cve-2026-140249                 │
+│             ├─────────────────┤          │          │                   │               ├─────────────────────────────────────────────────────────────┤
+│             │ CVE-2026-140250 │          │          │                   │               │ node-tar is a tar archive manipulation library for Node.js. │
+│             │                 │          │          │                   │               │ From 7.5.5 ......                                           │
+│             │                 │          │          │                   │               │ https://avd.aquasec.com/nvd/cve-2026-140250                 │
+│             ├─────────────────┤          │          │                   │               ├─────────────────────────────────────────────────────────────┤
+│             │ CVE-2026-140251 │          │          │                   │               │ node-tar is a tar archive manipulation library for Node.js. │
+│             │                 │          │          │                   │               │ From 7.5.2 ......                                           │
+│             │                 │          │          │                   │               │ https://avd.aquasec.com/nvd/cve-2026-140251                 │
+│             ├─────────────────┤          │          │                   │               ├─────────────────────────────────────────────────────────────┤
+│             │ CVE-2026-140252 │          │          │                   │               │ node-tar is a tar archive manipulation library for Node.js. │
+│             │                 │          │          │                   │               │ From 7.5.2 ......                                           │
+│             │                 │          │          │                   │               │ https://avd.aquasec.com/nvd/cve-2026-140252                 │
+├─────────────┼─────────────────┤          │          ├───────────────────┼───────────────┼─────────────────────────────────────────────────────────────┤
+│ unzipper    │ CVE-2026-59972  │          │          │ 0.12.3            │ 0.12.4        │ unzipper: Zip Slip Arbitrary File Write via Sibling-Prefix  │
+│             │                 │          │          │                   │               │ Path Validation Bypass                                      │
+│             │                 │          │          │                   │               │ https://avd.aquasec.com/nvd/cve-2026-59972                  │
+└─────────────┴─────────────────┴──────────┴──────────┴───────────────────┴───────────────┴─────────────────────────────────────────────────────────────┘

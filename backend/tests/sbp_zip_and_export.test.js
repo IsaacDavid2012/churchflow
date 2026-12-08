@@ -88,7 +88,44 @@ describe('SongBook Pro (.sbp) ZIP Archive & Lead Sheet PDF Engine', () => {
       const songTitles = parsed.songs.map((s) => s.title);
       assert.ok(songTitles.includes('Breathe'), 'Breathe should be found');
       assert.ok(songTitles.includes('The Blessing'), 'The Blessing should be found');
+
+      // Verify KeyShift transposition on "The Blessing" (B + 8 semitones -> G)
+      const blessingSong = parsed.songs.find((s) => s.title === 'The Blessing');
+      assert.ok(blessingSong, 'The Blessing should be found');
+      assert.strictEqual(blessingSong.key, 'G');
+      assert.ok(blessingSong.content.includes('[G]'), 'Chords should be transposed to G');
+
+      // Verify KeyShift transposition on "Let The Weight Of Your Glory Fall" (Am + 5 semitones -> Dm)
+      const glorySong = parsed.songs.find((s) => s.title === 'Let The Weight Of Your Glory Fall');
+      assert.ok(glorySong, 'Let The Weight Of Your Glory Fall should be found');
+      assert.strictEqual(glorySong.key, 'Dm');
+
+      // Verify setlist keyOfset semitone offset overrides (e.g., 1028 in G + 10 semitones -> F)
+      const overrides = parsed.setlists[0].songKeyOverrides;
+      assert.strictEqual(overrides['410'], 'Gm', 'Raajaathi Raajaavaam (410) should be Gm');
+      assert.strictEqual(overrides['628'], 'G', '10000 Armies (628) should be G');
+      assert.strictEqual(overrides['1028'], 'F', 'Nambuven Yen Yesu Oruvarai (1028) in G + 10 semitones should be F');
     }
+  });
+
+  it('transposes chords and displays setlist override key in printable booklet HTML', () => {
+    const song = {
+      id: 'song-628',
+      title: 'Breathe',
+      artist: 'Marie Barnett',
+      key: 'A',
+      content: '{c:Verse 1}\n[A]This is the [D2]air I breathe',
+    };
+
+    const bookletHtml = buildPrintableBookletHtml({
+      title: 'Malvina Setlist',
+      songs: [song],
+      songKeyOverrides: { 'song-628': 'G' },
+    });
+
+    assert.ok(bookletHtml.includes('Key: G'), 'Booklet badge should show transposed key G');
+    assert.ok(bookletHtml.includes('>G<'), 'Transposed chord [G] should be rendered');
+    assert.ok(bookletHtml.includes('>C2<'), 'Transposed chord [C2] should be rendered');
   });
 
   it('renders clean HTML chord chart and printable booklet HTML for PDF export', () => {

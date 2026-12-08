@@ -8,6 +8,7 @@ const morgan = require('morgan');
 const path = require('path');
 const dotenv = require('dotenv');
 const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = rateLimit;
 
 dotenv.config();
 
@@ -104,7 +105,7 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test',
-  keyGenerator: (req) => `${req.ip}:${String(req.body?.username || req.body?.email || '').toLowerCase()}`,
+  keyGenerator: (req) => `${ipKeyGenerator(req.ip)}:${String(req.body?.username || req.body?.email || '').toLowerCase()}`,
   message: { error: 'Too many login attempts. Please try again after 15 minutes.' },
 });
 

@@ -1,3 +1,5 @@
+const { transposeChordProContent, transposeKey, getSemitoneDiff } = require('./sbpZip');
+
 /**
  * Renders ChordPro text to a high-contrast, printable 2-column HTML lead sheet
  */
@@ -15,8 +17,16 @@ function renderChordProToHtml(contentOrSong, options = {}) {
       ...options,
     };
   }
-  const { title = 'Untitled Song', artist = '', key = 'C', tempo = null, time = null } = opts;
-  const lines = (content || '').split('\n');
+  const { title = 'Untitled Song', artist = '', key = 'C', targetKey = null, semitones = null, tempo = null, time = null } = opts;
+  let effectiveSemitones = typeof semitones === 'number' ? semitones : 0;
+  if (targetKey && targetKey !== key && semitones === null) {
+    effectiveSemitones = getSemitoneDiff(key, targetKey);
+  }
+  const displayKey = targetKey || (effectiveSemitones !== 0 ? transposeKey(key, effectiveSemitones) : key);
+  const effectiveContent = effectiveSemitones !== 0
+    ? transposeChordProContent(content || '', effectiveSemitones, displayKey)
+    : (content || '');
+  const lines = effectiveContent.split('\n');
 
   // Group lines into logical section blocks (Verse, Chorus, Bridge, etc.)
   const sections = [];
@@ -91,7 +101,7 @@ function renderChordProToHtml(contentOrSong, options = {}) {
             ${artist ? `<div class="song-artist">${escapeHtml(artist)}</div>` : ''}
           </div>
           <div class="song-badges">
-            ${key ? `<span class="badge badge-key">Key: ${escapeHtml(key)}</span>` : ''}
+            ${displayKey ? `<span class="badge badge-key">Key: ${escapeHtml(displayKey)}</span>` : ''}
             ${tempo ? `<span class="badge badge-tempo">${escapeHtml(tempo)} BPM</span>` : ''}
             ${time ? `<span class="badge badge-time">${escapeHtml(time)}</span>` : ''}
           </div>
@@ -106,7 +116,7 @@ function renderChordProToHtml(contentOrSong, options = {}) {
 
 function renderChordLine(line) {
   const parts = [];
-  const regex = /\[([A-Ga-g][^\]]*)\]([^\[]*)/g;
+  const regex = /\[([^\]]+)\]([^\[]*)/g;
   let match;
   let lastIndex = 0;
 
@@ -160,10 +170,11 @@ function escapeHtml(str) {
  * Builds a full printable multi-song booklet HTML document for PDF generation.
  * Formats lead sheets into 2-column layout to eliminate unnecessary page overflow.
  */
-function buildPrintableBookletHtml({ title = 'Worship Setlist', date = '', songs = [] }) {
+function buildPrintableBookletHtml({ title = 'Worship Setlist', date = '', songs = [], songKeyOverrides = {} }) {
   const isSingleSong = songs.length === 1;
 
   const renderedSongs = songs.map((s, idx) => {
+    const overrideKey = (songKeyOverrides && s.id && songKeyOverrides[s.id]) || s.targetKey || null;
     return `
       <div class="page-break-container ${idx > 0 ? 'page-break' : ''}">
         ${!isSingleSong ? `<div class="song-order-num">Song ${idx + 1} of ${songs.length}</div>` : ''}
@@ -171,6 +182,7 @@ function buildPrintableBookletHtml({ title = 'Worship Setlist', date = '', songs
           title: s.title,
           artist: s.artist,
           key: s.key,
+          targetKey: overrideKey,
           tempo: s.tempo,
           time: s.time,
         })}

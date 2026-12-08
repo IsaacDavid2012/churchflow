@@ -1,0 +1,35 @@
+=== 1. STRICT ROLE FILTERING ===
+Ineligible override status (expect 400): 400 { error: 'Member 1 is not eligible for Drums' }
+Ineligible worship leader status (expect 400): 200 {
+  success: true,
+  message: 'Team Leader set to Member 1 by Audit ADMIN.',
+  worship_leader_id: '75d1bab2-d217-499e-9b6b-9ace23ec3104',
+  shuffleResult: null
+}
+
+=== 2. REMOVE CANCELLED ROLE + LAST ROLE GUARD ===
+Remove Drums role (expect 200): 200 1
+Remove LAST remaining role (expect 400): 400 { error: 'Cannot remove the last remaining role from a service.' }
+
+=== 3. SWAP WITH A BLACKED-OUT PERSON ===
+Swap with blacked-out teammate (BUG if 201!): 201 {
+  success: true,
+  swap: {
+    id: '6546280d-9c6f-45d5-8020-cff14e8d3869',
+    service_id: 'ba30c136-7fe9-4606-9b26-36aac9a00777',
+    position_id: 'b1d8de17-9014-454e-887a-227b5228f683',
+    requester_musician_id: '5c97f8d7-368d-4e98-86db-d00be7fb59f5',
+    target_musician_id: '685ab0a6-cdf5-46e6-b5c5-f0de99c1c760',
+    status: 'pending_peer',
+    reason: null,
+    approval_id: null,
+    created_at: '2026-12-08T20:34:42.246Z',
+    updated_at: '2026-12-08T20:34:42.246Z'
+  }
+}
+
+=== 4. UNDO OF AN UNDO ===
+Undo of an undo (expect 400): 400 { error: 'Undo is not supported for action type "audit_undo"' }
+
+=== 5. PAST-DATED SERVICE + ANALYTICS ===
+Analytics overview status: 200 members: 200 burnoutAlerts: 0

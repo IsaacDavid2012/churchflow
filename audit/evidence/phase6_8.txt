@@ -1,0 +1,55 @@
+=== PHASE 6: WHATSAPP GATEWAY RELIABILITY CHECK ===
+125:  authStrategy: new LocalAuth({
+136:      '--disable-accelerated-2d-canvas',
+144:client.on('qr', async (qr) => {
+156:  qrcodeTerminal.generate(qr, { small: true });
+159:client.on('authenticated', () => {
+165:client.on('auth_failure', (msg) => {
+170:client.on('ready', () => {
+179:client.on('disconnected', (reason) => {
+202:// Track messages dispatched via POST /send so client.on('message_create') doesn't duplicate them
+255:client.on('message', async (msg) => {
+350:client.on('message_create', async (msg) => {
+=== PHASE 8: DEVOPS & REPO HYGIENE ===
+-rw-rw-r--  1 isaac isaac 145K Oct 19 02:29 mobile/assets/splash.png
+-rw-rw-r--  1 isaac isaac 147K Oct 19 02:29 mobile/assets/adaptive-icon.png
+-rw-r--r--+ 1 isaac isaac 181K Oct 19 02:29 churchflow.png
+-rw-rw-r--  1 isaac isaac 205K Oct 19 02:29 mobile/assets/icon.png
+-rw-rw-r--  1 isaac isaac 364K Oct 20 02:59 backend/public/assets/index-BirlLO7p.js
+-rw-rw-r--  1 isaac isaac 371K Oct 20 03:31 backend/public/assets/index-Ctyw5omS.js
+-rw-rw-r--  1 isaac isaac 515K Oct 25 03:55 mobile/package-lock.json
+-rw-r--r--  1 isaac isaac  61M Nov 29 02:49 backend/public/ChurchFlow_vs.mp4
+-rw-r--r--+ 1 isaac isaac  61M Oct 20 14:43 ChurchFlow_vs.mp4
+-rw-r--r--  1 isaac isaac  66M Nov 29 03:17 churchflow.apk
+--- Cron overlap lock check ---
+218:  cronInterval = setInterval(runAllCronJobs, intervalMinutes * 60 * 1000);
+219:  youtubeLiveInterval = setInterval(runYouTubeLiveCheckJob, liveCheckIntervalMinutes * 60 * 1000);
+--- DB pool config ---
+const { Pool, types } = require('pg');
+const dotenv = require('dotenv');
+
+dotenv.config();
+
+// Force DATE columns (OID 1082) to parse as string 'YYYY-MM-DD' instead of UTC Date object
+types.setTypeParser(1082, (val) => val);
+
+const pool = new Pool({
+  host: process.env.DB_HOST || 'localhost',
+  port: parseInt(process.env.DB_PORT || '5432', 10),
+  user: process.env.DB_USER || 'servesync',
+  password: process.env.DB_PASSWORD || 'servesync_secret',
+  database: process.env.DB_NAME || 'servesync',
+  max: 20,
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 2000,
+});
+
+pool.on('error', (err) => {
+  console.error('Unexpected error on idle PostgreSQL client', err);
+});
+
+module.exports = {
+  query: (text, params) => pool.query(text, params),
+  getClient: () => pool.connect(),
+  pool,
+};

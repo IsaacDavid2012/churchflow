@@ -87,12 +87,13 @@ export default function MediaAttachmentCard({
                 return;
               }
 
+              const cleanName = mediaName ? mediaName.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ') : 'Imported Setlist';
               await api.importSongbookBackup({
                 backupData: parsed,
                 targetOwnerType: 'user',
-                strategy: 'skip',
-                createSetlist: true,
-                setlistName: mediaName ? mediaName.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ') : 'Imported Setlist',
+                strategy: 'overwrite',
+                createSetlist: Boolean(setlists.length > 0 || songs.length > 1),
+                setlistName: setlists[0]?.name || parsed.name || cleanName,
               });
 
               Alert.alert(

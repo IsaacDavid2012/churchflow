@@ -1,0 +1,76 @@
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  1.242GB
+Step 1/19 : FROM node:22-alpine AS frontend-builder
+ ---> b6f26b36c8ff
+Step 2/19 : WORKDIR /app/frontend
+ ---> Using cache
+ ---> 64c21d8f8744
+Step 3/19 : COPY frontend/package*.json ./
+ ---> Using cache
+ ---> 503afac898da
+Step 4/19 : RUN npm install
+ ---> Using cache
+ ---> 56a65f070b38
+Step 5/19 : COPY frontend/ ./
+ ---> Using cache
+ ---> c18a619c6267
+Step 6/19 : RUN npm run build
+ ---> Using cache
+ ---> 304b2390c691
+Step 7/19 : FROM node:22-alpine
+ ---> b6f26b36c8ff
+Step 8/19 : WORKDIR /app
+ ---> Using cache
+ ---> f4f1926b7a94
+Step 9/19 : ENV NODE_ENV=production
+ ---> Using cache
+ ---> 7925fa6561a9
+Step 10/19 : ENV PORT=3000
+ ---> Using cache
+ ---> 7d7c43911fd5
+Step 11/19 : COPY --chown=node:node backend/package*.json ./backend/
+ ---> d536bba1ecea
+Step 12/19 : RUN npm --prefix backend install --omit=dev && chown -R node:node /app/backend/node_modules
+ ---> Running in 718f4f858062
+
+added 118 packages, and audited 119 packages in 1s
+
+24 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+[91mnpm notice
+npm notice New major version of npm available! 10.9.8 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+[0m ---> Removed intermediate container 718f4f858062
+ ---> 4cfa6b917a7f
+Step 13/19 : COPY --chown=node:node shared ./shared
+ ---> e0ce6e956059
+Step 14/19 : COPY --chown=node:node backend ./backend
+ ---> b3f82811a401
+Step 15/19 : COPY --from=frontend-builder --chown=node:node /app/frontend/dist ./frontend/dist
+ ---> a035ff9d60d2
+Step 16/19 : USER node
+ ---> Running in e95e4b75f9f0
+ ---> Removed intermediate container e95e4b75f9f0
+ ---> aba7f3380889
+Step 17/19 : EXPOSE 3000
+ ---> Running in c94d410a9d2a
+ ---> Removed intermediate container c94d410a9d2a
+ ---> 67c8d023bed0
+Step 18/19 : HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3   CMD node -e "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+ ---> Running in 586955e1cf62
+ ---> Removed intermediate container 586955e1cf62
+ ---> 9ce1bcec4e67
+Step 19/19 : CMD ["sh", "-c", "node backend/src/db/migrate.js && node backend/src/server.js"]
+ ---> Running in 813b41091c42
+ ---> Removed intermediate container 813b41091c42
+ ---> 315a72c81069
+Successfully built 315a72c81069
+Successfully tagged servesync-audit-hardened:test
+node

@@ -1,0 +1,23 @@
+=== PHASE 9: PRIVACY & PDPA EXPOSURE CHECK ===
+Member GET /api/musicians[0] keys: [
+  'id',                     'name',
+  'email',                  'phone',
+  'roles',                  'primary_instrument',
+  'can_lead_worship',       'ministry',
+  'role',                   'status',
+  'household_id',           'household_role',
+  'birthday',               'gender',
+  'address',                'notes',
+  'active',                 'created_at',
+  'household_name',         'last_served_date',
+  'total_confirmed_serves'
+]
+Member sees other member phone/email?: true true
+Anon GET /api/public/avail/:token musicians[0] keys: [
+  'id',
+  'name',
+  'roles',
+  'has_phone',
+  'current_status',
+  'responded_at'
+]

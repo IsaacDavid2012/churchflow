@@ -1,0 +1,147 @@
+CREATE EXTENSION
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+INSERT 0 6
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+SCHEMA APPLIED EXIT=0
+error: column "lyrics" of relation "songs" does not exist
+    at /jarvis/code/servesync/backend/node_modules/pg-pool/index.js:45:11
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async main (/jarvis/code/servesync/audit/repro/seed_audit_db.js:116:7) {
+  length: 124,
+  severity: 'ERROR',
+  code: '42703',
+  detail: undefined,
+  hint: undefined,
+  position: '53',
+  internalPosition: undefined,
+  internalQuery: undefined,
+  where: undefined,
+  schema: undefined,
+  table: undefined,
+  column: undefined,
+  dataType: undefined,
+  constraint: undefined,
+  file: 'parse_target.c',
+  line: '1066',
+  routine: 'checkInsertTargets'
+}
+{
+  "seeded": true,
+  "users": {
+    "admin": {
+      "id": "c1d4d193-b0c9-4aad-ab2f-4f1336068afc",
+      "username": "audit_admin",
+      "role": "admin"
+    },
+    "pastor": {
+      "id": "26c6ea8c-d06f-421e-8453-2042204102c0",
+      "username": "audit_pastor",
+      "role": "pastor"
+    },
+    "manager": {
+      "id": "c13a6896-fced-4ce7-bcab-4367cf6cc99c",
+      "username": "audit_manager",
+      "role": "manager"
+    },
+    "leader": {
+      "id": "0b574bd6-8343-4625-9d98-d97de24f5e54",
+      "username": "audit_leader",
+      "role": "leader"
+    },
+    "member": {
+      "id": "5d105639-6e5e-4c5a-9a18-d124bd94fa0f",
+      "username": "audit_member",
+      "role": "member"
+    }
+  },
+  "counts": {
+    "musicians": 200,
+    "services": 500,
+    "songs": 50,
+    "positions": 10
+  }
+}

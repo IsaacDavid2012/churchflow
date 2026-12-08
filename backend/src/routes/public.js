@@ -420,14 +420,14 @@ router.post('/join', async (req, res) => {
       // Check if user already exists by email
       let existingUser = null;
       if (cleanEmail) {
-        const userCheck = await db.query('SELECT id, username FROM users WHERE LOWER(email) = $1', [cleanEmail]);
+        const userCheck = await db.query('SELECT id, username, password_hash FROM users WHERE LOWER(email) = $1', [cleanEmail]);
         if (userCheck.rows.length > 0) existingUser = userCheck.rows[0];
       }
 
       // Also check if user exists by phone
       if (!existingUser && cleanPhone) {
         const phoneUserCheck = await db.query(
-          `SELECT u.id, u.username FROM users u
+          `SELECT u.id, u.username, u.password_hash FROM users u
            JOIN musicians m ON m.user_id = u.id
            WHERE m.phone = $1 OR REGEXP_REPLACE(m.phone, '\\D', '', 'g') = $2
            LIMIT 1`,
@@ -437,7 +437,12 @@ router.post('/join', async (req, res) => {
       }
 
       if (existingUser) {
-        // Update existing user
+        if (existingUser.password_hash) {
+          return res.status(409).json({
+            error: 'An account with this email or phone number already exists. Please sign in or contact an administrator to reset your password.',
+          });
+        }
+        // Only allow setting password if the pre-created user account had no password set
         let targetUsername = existingUser.username;
         if (username && username.trim().toLowerCase() !== (existingUser.username || '').toLowerCase()) {
           const uTaken = await db.query('SELECT id FROM users WHERE LOWER(username) = $1 AND id != $2', [chosenUsername, existingUser.id]);

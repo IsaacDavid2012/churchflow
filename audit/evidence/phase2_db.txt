@@ -1,0 +1,40 @@
+=== 1. SCHEMA IDEMPOTENCY TEST (Re-run schema.sql on populated DB) ===
+IDEMPOTENT PASS (EXIT=0)
+=== 2. EXPLAIN ANALYZE ON HEAVY QUERIES ===
+                                                               QUERY PLAN                                                                
+-----------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=37.28..39.28 rows=200 width=87) (actual time=0.316..0.335 rows=200 loops=1)
+   Group Key: m.id
+   Batches: 1  Memory Usage: 96kB
+   ->  Hash Right Join  (cost=15.00..35.78 rows=200 width=95) (actual time=0.122..0.242 rows=200 loops=1)
+         Hash Cond: (a_prev.musician_id = m.id)
+         ->  Hash Right Join  (cost=4.50..25.02 rows=100 width=36) (actual time=0.045..0.140 rows=101 loops=1)
+               Hash Cond: (s_prev.id = a_prev.service_id)
+               ->  Seq Scan on services s_prev  (cost=0.00..18.50 rows=351 width=20) (actual time=0.002..0.056 rows=351 loops=1)
+                     Filter: (service_date < CURRENT_DATE)
+                     Rows Removed by Filter: 149
+               ->  Hash  (cost=3.25..3.25 rows=100 width=48) (actual time=0.030..0.031 rows=101 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 16kB
+                     ->  Seq Scan on assignments a_prev  (cost=0.00..3.25 rows=100 width=48) (actual time=0.003..0.015 rows=101 loops=1)
+                           Filter: ((status)::text = 'confirmed'::text)
+                           Rows Removed by Filter: 9
+         ->  Hash  (cost=8.00..8.00 rows=200 width=75) (actual time=0.065..0.065 rows=200 loops=1)
+               Buckets: 1024  Batches: 1  Memory Usage: 30kB
+               ->  Seq Scan on musicians m  (cost=0.00..8.00 rows=200 width=75) (actual time=0.006..0.031 rows=200 loops=1)
+                     Filter: active
+ Planning Time: 2.029 ms
+ Execution Time: 0.431 ms
+(21 rows)
+
+=== 3. PG_DUMP BACKUP & RESTORE VERIFICATION ===
+-rw-rw-r-- 1 isaac isaac 277K Dec  9 04:34 audit/evidence/audit_backup.sql
+ERROR:  DROP DATABASE cannot run inside a transaction block
+psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  database "servesync_audit_restore" does not exist
+NOTICE:  database "servesync_audit_restore" does not exist, skipping
+DROP DATABASE
+CREATE DATABASE
+ musicians | services | songs 
+-----------+----------+-------
+       200 |      500 |    50
+(1 row)
+

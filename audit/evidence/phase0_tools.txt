@@ -1,0 +1,39 @@
+Docker version 29.1.3, build 29.1.3-0ubuntu4.1
+Docker Compose version v5.3.0
+NAMES                                         STATUS                  PORTS
+osc-local-frontend                            Up 22 hours (healthy)   127.0.0.1:3098->80/tcp
+osc-local-backend                             Up 22 hours (healthy)   3000/tcp
+workgrid                                      Up 27 hours (healthy)   127.0.0.1:3025->3000/tcp
+wg-easy                                       Up 2 days (healthy)     0.0.0.0:51820->51820/udp, [::]:51820->51820/udp, 0.0.0.0:51821->51821/tcp, [::]:51821->51821/tcp
+osc-local-postgres                            Up 2 days (healthy)     5432/tcp
+synapse-caddy                                 Up 5 days               80/tcp, 443/tcp, 2019/tcp, 443/udp, 0.0.0.0:8443->8443/tcp, [::]:8443->8443/tcp
+cloudflare-ddns                               Up 5 days               
+agy-bridge                                    Up 7 days               0.0.0.0:8098->8098/tcp, [::]:8098->8098/tcp
+agy-openwebui                                 Up 7 days (healthy)     0.0.0.0:3080->8080/tcp, [::]:3080->8080/tcp
+librenms-dispatcher                           Up 9 days (healthy)     162/tcp, 162/udp, 514/tcp, 8000/tcp, 514/udp
+librenms                                      Up 9 days (healthy)     162/tcp, 162/udp, 514/tcp, 514/udp, 192.168.0.4:8088->8000/tcp
+librenms-db                                   Up 9 days               3306/tcp
+librenms-redis                                Up 9 days               6379/tcp
+testmovies                                    Up 11 days (healthy)    0.0.0.0:5066->5000/tcp, [::]:5066->5000/tcp
+ccs2027                                       Up 12 days (healthy)    0.0.0.0:3003->3000/tcp, [::]:3003->3000/tcp
+synapse                                       Up 5 days (healthy)     8448/tcp, 127.0.0.1:8008->8008/tcp, 19090/tcp
+synapse-postgres                              Up 2 weeks (healthy)    5432/tcp
+local-anisette                                Up 3 weeks              127.0.0.1:6969->6969/tcp
+servesync-app-rmdvtzcwe2gfvwlc9pqj3e6s        Up 9 days               0.0.0.0:3030->3000/tcp, [::]:3030->3000/tcp
+servesync-db-rmdvtzcwe2gfvwlc9pqj3e6s         Up 3 weeks              5432/tcp
+traccar                                       Up 3 weeks              0.0.0.0:5055->5055/tcp, [::]:5055->5055/tcp, 0.0.0.0:8082->8082/tcp, [::]:8082->8082/tcp
+immich-server-hvm4isulm6sgi4eiqhfsakrg        Up 3 weeks (healthy)    0.0.0.0:2283->2283/tcp, [::]:2283->2283/tcp
+agency-portfolio-9gu2kytzkl0hr8rs9uwwx8k1     Up 3 weeks              0.0.0.0:3001->80/tcp, [::]:3001->80/tcp
+coolify-proxy                                 Up 3 weeks (healthy)    0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 0.0.0.0:443->443/udp, [::]:443->443/udp
+immich-redis-hvm4isulm6sgi4eiqhfsakrg         Up 3 weeks              6379/tcp
+immich-postgres-hvm4isulm6sgi4eiqhfsakrg      Up 3 weeks              5432/tcp
+navidrome-8ioegmns1fbpqq3mrjdjjunf            Up 3 weeks              0.0.0.0:4533->4533/tcp, [::]:4533->4533/tcp
+spot-downloader-8ioegmns1fbpqq3mrjdjjunf      Up 3 weeks              0.0.0.0:5050->5050/tcp, [::]:5050->5050/tcp
+torlink-lr2n49gzkanotdoxfvbcbna5              Up 3 weeks              
+jellyfin-cs4olvqlrf3qzlk9waw56zyo             Up 3 weeks (healthy)    0.0.0.0:8096->8096/tcp, [::]:8096->8096/tcp
+vaultwarden-k6j6fo6nvecatcusgf6xyzlv          Up 3 weeks (healthy)    0.0.0.0:8087->80/tcp, [::]:8087->80/tcp
+songbook-pro-tlviicmcfewwk4rc6cyhzoia         Up 2 weeks              0.0.0.0:3008->3008/tcp, [::]:3008->3008/tcp
+jason-architecture-lg3lurgd9kckzhbkutklgeao   Up 3 weeks              0.0.0.0:3006->3006/tcp, [::]:3006->3006/tcp
+invoices-backend-f7ixa7jjxolphi4kkdqxokxi     Up 3 weeks (healthy)    0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp
+invoices-frontend-f7ixa7jjxolphi4kkdqxokxi    Up 3 weeks              0.0.0.0:3050->3050/tcp, [::]:3050->3050/tcp
+portainer                                     Up 3 weeks              0.0.0.0:8000->8000/tcp, [::]:8000->8000/tcp, 0.0.0.0:9443->9443/tcp, [::]:9443->9443/tcp, 9000/tcp
