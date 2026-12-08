@@ -493,9 +493,80 @@ app.get(['/', '/qr'], verifyToken, (req, res) => {
   `);
 });
 
+// Outbound Rate-Limited Queue (sequential sending with delay+jitter, max 25/min, retry backoff, dedupe)
+const SEND_QUEUE = [];
+const RECENT_DEDUPE_KEYS = new Map();
+const SENT_TIMESTAMPS = [];
+const MAX_MSGS_PER_MINUTE = parseInt(process.env.WA_MAX_MSGS_PER_MIN || '25', 10);
+let isQueueProcessing = false;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function processSendQueue() {
+  if (isQueueProcessing) return;
+  isQueueProcessing = true;
+  try {
+    while (SEND_QUEUE.length > 0) {
+      const job = SEND_QUEUE.shift();
+      // Enforce per-minute rate limit
+      const now = Date.now();
+      while (SENT_TIMESTAMPS.length > 0 && now - SENT_TIMESTAMPS[0] > 60000) {
+        SENT_TIMESTAMPS.shift();
+      }
+      if (SENT_TIMESTAMPS.length >= MAX_MSGS_PER_MINUTE) {
+        const waitMs = 60000 - (now - SENT_TIMESTAMPS[0]) + 250;
+        await sleep(waitMs);
+      }
+
+      let lastErr = null;
+      let sent = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          sent = await client.sendMessage(job.targetJid, job.text);
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          await sleep(500 * Math.pow(2, attempt - 1));
+        }
+      }
+
+      SENT_TIMESTAMPS.push(Date.now());
+      if (lastErr) {
+        job.reject(lastErr);
+      } else {
+        job.resolve(sent);
+      }
+
+      // Pacing delay + jitter (800ms - 1200ms) between messages
+      if (SEND_QUEUE.length > 0) {
+        await sleep(800 + Math.floor(Math.random() * 400));
+      }
+    }
+  } finally {
+    isQueueProcessing = false;
+  }
+}
+
+function enqueueSend(targetJid, text, dedupeKey = null) {
+  if (dedupeKey && RECENT_DEDUPE_KEYS.has(dedupeKey)) {
+    return Promise.resolve({ deduped: true, id: null });
+  }
+  if (dedupeKey) {
+    RECENT_DEDUPE_KEYS.set(dedupeKey, Date.now());
+    setTimeout(() => RECENT_DEDUPE_KEYS.delete(dedupeKey), 60000);
+  }
+  return new Promise((resolve, reject) => {
+    SEND_QUEUE.push({ targetJid, text, resolve, reject });
+    processSendQueue();
+  });
+}
+
 // Outbound Dispatch API (Called by ServeSync /backend/src/services/whatsappService.js)
 app.post('/send', verifyToken, async (req, res) => {
-  const { text, to } = req.body;
+  const { text, to, dedupe_key = null } = req.body;
   if (!text) {
     return res.status(400).json({ error: "Missing 'text' in payload" });
   }
@@ -530,7 +601,7 @@ app.post('/send', verifyToken, async (req, res) => {
       }).catch(() => {});
     }
 
-    const sent = await client.sendMessage(targetJid, text);
+    const sent = await enqueueSend(targetJid, text, dedupe_key);
     const msgId = sent && sent.id ? sent.id._serialized : null;
     if (sent && sent.to && sent.to.endsWith('@lid') && targetJid.endsWith('@c.us')) {
       KNOWN_LID_PHONES[String(sent.to).toLowerCase()] = targetJid.split('@')[0].replace(/\D/g, '');
