@@ -2,6 +2,7 @@ const db = require('../config/db');
 const { withTransaction } = require('../db/tx');
 const { matchesRole } = require('./shuffleService');
 const { proposeApproval } = require('./approvalService');
+const { getBlackoutMusicianIdsForDate } = require('./blackoutService');
 
 async function createSwapRequest(dbClient = db, { serviceId, positionId, requesterMusicianId, targetMusicianId, reason = '' }) {
   if (!serviceId || !positionId || !requesterMusicianId || !targetMusicianId) {
@@ -33,6 +34,20 @@ async function createSwapRequest(dbClient = db, { serviceId, positionId, request
 
   if (!matchesRole(posName, target.roles)) {
     const err = new Error(`${target.name} is not eligible for ${posName}`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Reject swap if target teammate has an active blackout on service_date
+  const svcRes = await dbClient.query('SELECT service_date FROM services WHERE id = $1', [serviceId]);
+  if (svcRes.rows.length === 0) {
+    const err = new Error('Service not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  const blockedIds = await getBlackoutMusicianIdsForDate(dbClient, svcRes.rows[0].service_date);
+  if (blockedIds.has(targetMusicianId)) {
+    const err = new Error(`${target.name} has an active blackout date on this service date`);
     err.statusCode = 400;
     throw err;
   }
@@ -96,6 +111,14 @@ async function respondToSwapRequest(dbClient = db, swapId, { responderMusicianId
       [claimed.service_id, claimed.position_id, claimed.requester_musician_id, claimed.target_musician_id]
     );
     const d = detailsRes.rows[0] || {};
+    if (accept && d.service_date) {
+      const blockedIds = await getBlackoutMusicianIdsForDate(tx, d.service_date);
+      if (blockedIds.has(claimed.target_musician_id)) {
+        const err = new Error(`${d.target_name || 'Teammate'} has an active blackout date on this service date`);
+        err.statusCode = 400;
+        throw err;
+      }
+    }
 
     const approval = await proposeApproval(tx, {
       actionType: 'swap_request',

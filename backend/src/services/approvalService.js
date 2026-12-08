@@ -2,6 +2,7 @@ const db = require('../config/db');
 const { withTransaction } = require('../db/tx');
 const whatsappService = require('./whatsappService');
 const { autoShuffleService, handleMusicianDeclined } = require('./shuffleService');
+const { getBlackoutMusicianIdsForDate } = require('./blackoutService');
 
 let approvalsTableReady = false;
 
@@ -195,6 +196,16 @@ async function executeDbMutation(txClient, row) {
         targetMusicianId,
         targetName,
       } = payload;
+
+      const svcRes = await txClient.query('SELECT service_date FROM services WHERE id = $1', [serviceId]);
+      if (svcRes.rows.length > 0) {
+        const blockedIds = await getBlackoutMusicianIdsForDate(txClient, svcRes.rows[0].service_date);
+        if (blockedIds.has(targetMusicianId)) {
+          const err = new Error(`${targetName || 'Target teammate'} now has an active blackout date on this service date`);
+          err.statusCode = 400;
+          throw err;
+        }
+      }
 
       await txClient.query(
         `UPDATE assignments
