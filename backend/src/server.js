@@ -2,6 +2,8 @@ const env = require('./config/env');
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
+const helmet = require('helmet');
+const { v4: uuidv4 } = require('uuid');
 const morgan = require('morgan');
 const path = require('path');
 const dotenv = require('dotenv');
@@ -29,15 +31,36 @@ const { startDeadlineMonitor } = require('./services/cronService');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Trust reverse proxy (Cloudflare Tunnel / cloudflared)
-app.set('trust proxy', 1);
+// Trust reverse proxy exact hop count (1 = Cloudflare Tunnel / cloudflared; never 'true')
+app.set('trust proxy', parseInt(process.env.TRUST_PROXY_HOPS || '1', 10));
 app.set('etag', false);
+app.disable('x-powered-by');
 
-
-// Security headers middleware
+// Request ID for error correlation
 app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  req.requestId = uuidv4();
+  res.setHeader('X-Request-Id', req.requestId);
+  next();
+});
+
+// Security headers via helmet (CSP tuned for Vite build + YouTube Live embed)
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        mediaSrc: ["'self'", 'blob:', 'https:'],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com'],
+        connectSrc: ["'self'", 'https:'],
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+  })
+);
+app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
@@ -58,20 +81,40 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 app.use(cookieParser());
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
 // Rate Limiting
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 30, // 30 attempts per 15 min
+const globalApiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many login or authentication requests from this IP. Please try again after 15 minutes.' },
+  skip: () => process.env.NODE_ENV === 'test',
+  message: { error: 'Too many requests. Please slow down.' },
+});
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  keyGenerator: (req) => `${req.ip}:${String(req.body?.username || req.body?.email || '').toLowerCase()}`,
+  message: { error: 'Too many login attempts. Please try again after 15 minutes.' },
+});
+
+const webhookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  message: { error: 'Too many webhook requests.' },
 });
 
 const publicAvailLimiter = rateLimit({
@@ -215,7 +258,10 @@ app.use('/api', (req, res, next) => {
 });
 
 // API Routes with rate limiters
-app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api', globalApiLimiter);
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/refresh', authLimiter);
+app.use('/api/auth', authRoutes);
 app.use('/api/public', publicAvailLimiter, publicRoutes);
 app.use('/api/church', churchRoutes);
 app.use('/api/musicians', musiciansRoutes);
@@ -229,7 +275,7 @@ app.use('/api/service-types', serviceTypesRoutes);
 app.use('/api/community', communityRoutes);
 app.use('/api/songbook', songbookRoutes);
 app.use('/api/feed', feedRoutes);
-app.use('/api/whatsapp', whatsappRoutes);
+app.use('/api/whatsapp', webhookLimiter, whatsappRoutes);
 app.use('/api/approvals', approvalsRoutes);
 
 // Serve hashed static assets with caching, but never index.html on root
@@ -267,11 +313,17 @@ app.get('*', (req, res, next) => {
   });
 });
 
-// Error handling middleware
+// Central error handling middleware (never leaks stack traces or PG errors)
 app.use((err, req, res, next) => {
-  console.error('Unhandled error:', err);
-  const message = process.env.NODE_ENV === 'production' ? 'Internal Server Error' : (err.message || 'Internal Server Error');
-  res.status(500).json({ error: message });
+  const requestId = req.requestId || uuidv4();
+  console.error(`[Error ${requestId}]`, err.message, err.stack);
+  if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+    return res.status(400).json({ error: 'Malformed JSON payload', requestId });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Payload too large (max 100kb)', requestId });
+  }
+  res.status(err.statusCode || 500).json({ error: 'Internal Server Error', requestId });
 });
 
 if (process.env.NODE_ENV !== 'test') {
