@@ -1,21 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { api, clearAuthTokens, refreshSession } from './api';
 import Navbar from './components/Navbar';
 import LoginModal from './components/LoginModal';
 import ServiceList from './components/ServiceList';
-import ServiceDetail from './components/ServiceDetail';
 import CreateServiceModal from './components/CreateServiceModal';
-import PeopleManager from './components/PeopleManager';
-import MinistriesManager from './components/MinistriesManager';
-import PositionsManager from './components/PositionsManager';
-import ChurchProfileManager from './components/ChurchProfileManager';
-import UsersManager from './components/UsersManager';
-import SongBookManager from './components/SongBookManager';
-import NotificationsFeed from './components/NotificationsFeed';
-import HomeFeed from './components/HomeFeed';
-import WhatsAppHub, { isIsaacAdmin } from './components/WhatsAppHub';
-import ApprovalsInbox from './components/ApprovalsInbox';
+import { isIsaacAdmin } from './components/WhatsAppHub';
 import ErrorBoundary from './components/ErrorBoundary';
+
+const ServiceDetail = lazy(() => import('./components/ServiceDetail'));
+const PeopleManager = lazy(() => import('./components/PeopleManager'));
+const MinistriesManager = lazy(() => import('./components/MinistriesManager'));
+const PositionsManager = lazy(() => import('./components/PositionsManager'));
+const ChurchProfileManager = lazy(() => import('./components/ChurchProfileManager'));
+const UsersManager = lazy(() => import('./components/UsersManager'));
+const SongBookManager = lazy(() => import('./components/SongBookManager'));
+const NotificationsFeed = lazy(() => import('./components/NotificationsFeed'));
+const HomeFeed = lazy(() => import('./components/HomeFeed'));
+const WhatsAppHub = lazy(() => import('./components/WhatsAppHub'));
+const ApprovalsInbox = lazy(() => import('./components/ApprovalsInbox'));
 
 export function detectPlatform() {
   try {
@@ -212,6 +214,7 @@ export default function App() {
             : 'pb-16 lg:pb-8'
         }`}>
           <ErrorBoundary onReset={() => { setSelectedServiceId(null); loadServices(); }}>
+          <Suspense fallback={<div className="py-16 text-center text-xs text-slate-400">Loading...</div>}>
           {currentTab === 'home' && (
             <HomeFeed
               currentUser={user}
@@ -270,6 +273,7 @@ export default function App() {
               initialContact={waInitialContact}
             />
           )}
+          </Suspense>
           </ErrorBoundary>
         </main>
       </div>
