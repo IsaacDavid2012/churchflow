@@ -926,6 +926,12 @@ router.post(['/:id/confirm', '/:id/assignments/confirm'], requireRole([ROLES.ADM
       [id, 'lineup_confirmed', msg, JSON.stringify({ confirmedBy: req.user.name })]
     );
 
+    whatsappService.sendAdminLineupConfirmedAlert({
+      dbClient: db,
+      serviceId: id,
+      confirmedBy: req.user.name,
+    }).catch((err) => console.error('[WhatsApp Admin Lineup Alert Error]:', err));
+
     res.json({ success: true, message: msg, service: sRes.rows[0] });
   } catch (err) {
     console.error('Confirm lineup error:', err);

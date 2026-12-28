@@ -267,32 +267,59 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     return { handled: true, direction: 'outbound', message: saved };
   }
 
-  // 1. Check if sender is an Admin, Pastor, or Ministry Leader using the WhatsApp Command Center
+  // 1. Check if sender is strictly Admin Isaac (verified via wa_identities + active users.role='admin')
+  const isIsaacAdminSender =
+    musician && !is_group
+      ? await whatsappCommandService.isIsaacWhatsAppAdmin(dbClient, musician, { rawJid: targetJid, phone })
+      : false;
+
   let leaderPrivilege = { isAuthorized: false, roleTitle: null };
   let leaderSession = { step: 'idle', state: {} };
   if (musician && !is_group) {
-    leaderPrivilege = await whatsappCommandService.getLeaderPrivilege(dbClient, musician);
+    if (isIsaacAdminSender) {
+      leaderPrivilege = { isAuthorized: true, roleTitle: 'Admin' };
+    } else {
+      leaderPrivilege = await whatsappCommandService.getLeaderPrivilege(dbClient, musician);
+    }
     if (leaderPrivilege.isAuthorized) {
       leaderSession = await whatsappCommandService.getLeaderSession(dbClient, musician.id);
     }
   }
 
-  // 2. Check if this 1-on-1 inbound message is an RSVP response for an active service assignment
+  // 2. Check DB-backed pending clarification state (for numbered replies like 1/2/3)
+  let pendingState = null;
+  if (musician && !is_group) {
+    pendingState = await whatsappService.getPendingState(dbClient, musician.id);
+  }
+
+  // 3. Check if this 1-on-1 inbound message is an RSVP response for an active service assignment
   let targetAssign = null;
   if (musician && !is_group) {
     targetAssign = await findTargetAssignmentForReply(dbClient, musician.id, quoted_msg_id);
   }
 
-  // Strict check: ONLY "YES", "NO", "yes", "no", "Yes", "No"
-  const isStrictYes = ['YES', 'yes', 'Yes'].includes(trimmedBody);
-  const isStrictNo = ['NO', 'no', 'No'].includes(trimmedBody);
+  let rsvpClassification = whatsappCommandService.classifyRsvpFreeText(trimmedBody);
+  let resolvedClarificationSwapPrompt = false;
+  if (pendingState && pendingState.pending_type === 'rsvp_clarification') {
+    await whatsappService.clearPendingState(dbClient, musician.id);
+    if (trimmedBody === '1') {
+      rsvpClassification = { intent: 'yes' };
+    } else if (trimmedBody === '2') {
+      rsvpClassification = { intent: 'no' };
+    } else if (trimmedBody === '3') {
+      resolvedClarificationSwapPrompt = true;
+    }
+  }
+
+  const isRsvpYes = rsvpClassification.intent === 'yes';
+  const isRsvpNo = rsvpClassification.intent === 'no';
   const isCmdInput =
-    leaderPrivilege.isAuthorized &&
+    (isIsaacAdminSender || leaderPrivilege.isAuthorized) &&
     whatsappCommandService.isCommandCenterInput(trimmedBody, leaderSession.step);
 
   // Determine message type before logging
   const inboundMsgType =
-    targetAssign && (isStrictYes || isStrictNo)
+    targetAssign && (isRsvpYes || isRsvpNo)
       ? 'rsvp_reply'
       : isCmdInput
       ? 'command_center'
@@ -320,37 +347,55 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     },
   });
 
-  // PRIORITY 1: If sender is an Admin/Pastor/Leader and sent a Command Center command/template (NOT "YES" or "NO"),
-  // route directly to the WhatsApp Command Center so leaders can plan & manage services seamlessly!
-  if (musician && !is_group && isCmdInput) {
+  if (resolvedClarificationSwapPrompt) {
+    return {
+      handled: true,
+      intent: 'swap_prompt',
+      autoReply: 'To request a swap, reply: swap <teammate name> (for example: swap Sarah).',
+    };
+  }
+
+  // PRIORITY 1: Admin / Leader Command Center
+  if (musician && !is_group && (isIsaacAdminSender || leaderPrivilege.isAuthorized) && isCmdInput) {
+    if (isIsaacAdminSender && ['menu', 'help', 'start', 'hi', 'hello', 'hey'].includes(trimmedBody.toLowerCase()) && leaderSession.step === 'idle') {
+      return {
+        handled: true,
+        isCommandCenter: true,
+        musicianId: musician.id,
+        musicianName: musician.name,
+        autoReply: whatsappService.capWhatsAppReply(whatsappCommandService.ADMIN_MENU_TEXT),
+      };
+    }
     const cmdRes = await whatsappCommandService.handleLeaderCommand(
       dbClient,
       musician,
       leaderPrivilege,
       trimmedBody
     );
+    const firstReply = cmdRes.autoReplies?.[0] || null;
     return {
       ...cmdRes,
       musicianId: musician.id,
       musicianName: musician.name,
-      autoReply: cmdRes.autoReplies?.[0] || null,
+      autoReply: firstReply,
     };
   }
 
-  // PRIORITY 1.5: WhatsApp Parity Commands (APPROVE/REJECT, AWAY/BLACKOUT, REHEARSAL YES/NO, SWAP, CANCEL ROLE)
+  // PRIORITY 1.5: Parity & Volunteer Commands (APPROVE/REJECT for Isaac, AWAY/BLACKOUT/UNAVAILABLE, REHEARSAL, SWAP)
   if (musician && !is_group) {
     const upper = trimmedBody.toUpperCase();
 
-    // A) Admin APPROVE / REJECT via WhatsApp (verified against linked users.role === 'admin' in DB)
-    let isDbAdmin = String(musician.role || '').toLowerCase() === 'admin';
-    if (!isDbAdmin && musician.user_id) {
-      try {
-        const uRes = await dbClient.query('SELECT role, status FROM users WHERE id = $1 LIMIT 1', [musician.user_id]);
-        isDbAdmin = uRes.rows[0]?.status === 'active' && String(uRes.rows[0]?.role || '').toLowerCase() === 'admin';
-      } catch (_) {}
-    }
-
-    if ((upper === 'APPROVE' || upper === 'REJECT') && isDbAdmin) {
+    // A) Admin APPROVE / REJECT via WhatsApp (strictly admin Isaac via wa_identities)
+    if (upper === 'APPROVE' || upper === 'REJECT') {
+      if (!isIsaacAdminSender) {
+        await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'admin_refused');
+        return {
+          handled: true,
+          adminRefused: true,
+          intent: 'admin_refused',
+          autoReply: 'That command is for admins only.',
+        };
+      }
       const pending = await approvalService.listApprovals(dbClient, 'pending');
       if (pending.length === 0) {
         return { handled: true, featureCommand: 'approval', autoReply: '✅ No pending actions waiting for Admin approval.' };
@@ -365,8 +410,8 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
       }
     }
 
-    // B) Volunteer AWAY YYYY-MM-DD / BLACKOUT YYYY-MM-DD
-    const awayMatch = trimmedBody.match(/^(?:away|blackout)\s+(\d{4}-\d{2}-\d{2})(?:\s+(?:to\s+)?(\d{4}-\d{2}-\d{2}))?(?:\s+(.+))?$/i);
+    // B) Volunteer AWAY / BLACKOUT / UNAVAILABLE YYYY-MM-DD
+    const awayMatch = trimmedBody.match(/^(?:away|blackout|unavailable)\s+(\d{4}-\d{2}-\d{2})(?:\s+(?:to\s+)?(\d{4}-\d{2}-\d{2}))?(?:\s+(.+))?$/i);
     if (awayMatch) {
       const startDate = awayMatch[1];
       const endDate = awayMatch[2] || startDate;
@@ -442,8 +487,8 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
       }
     }
 
-    // E) Peer Swap: SWAP <teammate name>
-    const swapReqMatch = trimmedBody.match(/^swap\s+(.+)$/i);
+    // E) Peer Swap: SWAP <teammate name> (or "swap with <teammate name>")
+    const swapReqMatch = trimmedBody.match(/^swap(?:\s+with)?\s+(.+)$/i) || (rsvpClassification.intent === 'swap' && rsvpClassification.swapTarget ? [null, rsvpClassification.swapTarget] : null);
     if (swapReqMatch && targetAssign) {
       const targetName = swapReqMatch[1].trim();
       const tgtRes = await dbClient.query(
@@ -475,9 +520,18 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
       }
     }
 
-    // F) Leader/Admin CANCEL ROLE <role name>
+    // F) Admin-only CANCEL ROLE <role name>
     const cancelRoleMatch = trimmedBody.match(/^cancel\s+role\s+(.+)$/i);
-    if (cancelRoleMatch && leaderPrivilege?.isAuthorized) {
+    if (cancelRoleMatch) {
+      if (!isIsaacAdminSender) {
+        await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'admin_refused');
+        return {
+          handled: true,
+          adminRefused: true,
+          intent: 'admin_refused',
+          autoReply: 'That command is for admins only.',
+        };
+      }
       const roleQuery = cancelRoleMatch[1].trim();
       const posRes = await dbClient.query(
         `SELECT id, name FROM positions_template WHERE LOWER(name) LIKE LOWER($1) ORDER BY sort_order ASC LIMIT 1`,
@@ -508,7 +562,7 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     }
   }
 
-  if (!musician || is_group || !targetAssign) {
+  if (is_group) {
     return {
       handled: false,
       logged: true,
@@ -517,14 +571,16 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     };
   }
 
-  const serviceId = targetAssign.service_id;
-  const sType = targetAssign.service_type || 'Sunday Service';
-  const sDate = targetAssign.service_date || 'this Sunday';
-  const sTime = targetAssign.service_time || '10:00 AM';
-  const posName = targetAssign.position_name || 'Team Member';
+  // Pending assignment RSVP handling (YES/NO, synonyms, natural free text, or ambiguous -> numbered clarification)
+  if (musician && targetAssign && (targetAssign.status === 'pending' || targetAssign.status === 'promoted' || isRsvpYes || isRsvpNo)) {
+    const serviceId = targetAssign.service_id;
+    const sType = targetAssign.service_type || 'Sunday Service';
+    const sDate = targetAssign.service_date || 'this Sunday';
+    const sTime = targetAssign.service_time || '10:00 AM';
+    const posName = targetAssign.position_name || 'Team Member';
 
-  // CASE A: Volunteer replied YES / yes / Yes
-  if (isStrictYes) {
+    // CASE A: Volunteer confirmed (YES or synonym / natural affirmative)
+    if (isRsvpYes) {
     await dbClient.query(
       `INSERT INTO availability (musician_id, service_id, status, responded_at)
        VALUES ($1, $2, 'available', NOW())
@@ -583,8 +639,8 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     };
   }
 
-  // CASE B: Volunteer replied NO / no / No
-  if (isStrictNo) {
+  // CASE B: Volunteer declined (NO or synonym / natural negative)
+  if (isRsvpNo) {
     await dbClient.query(
       `INSERT INTO availability (musician_id, service_id, status, responded_at)
        VALUES ($1, $2, 'declined', NOW())
@@ -686,6 +742,35 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
       };
     }
 
+    if (rsvpClassification.intent === 'ambiguous') {
+      await whatsappService.setPendingState(dbClient, musician.id, 'rsvp_clarification', {
+        assignmentId: targetAssign.id,
+        serviceId,
+      });
+      return {
+        handled: true,
+        rsvpStatus: 'clarification_requested',
+        serviceId,
+        musicianId: musician.id,
+        autoReply: whatsappService.capWhatsAppReply(
+          `Got it, ${musician.name}. For ${sType} (${sDate} - ${posName}), please reply with a number:\n1. Confirm YES\n2. Decline NO\n3. Swap with a teammate`
+        ),
+      };
+    }
+
+    // Check if they sent a volunteer command (like "my roster" or "menu") while having a pending invite
+    const volCmdDuringPending = await whatsappCommandService.handleVolunteerCommand(dbClient, musician, trimmedBody);
+    if (volCmdDuringPending) {
+      if (volCmdDuringPending.adminRefused) {
+        await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'admin_refused');
+      }
+      return {
+        ...volCmdDuringPending,
+        musicianId: musician.id,
+        autoReply: whatsappService.capWhatsAppReply(volCmdDuringPending.autoReply),
+      };
+    }
+
     const autoReply = `🤖 Hi *${musician.name}*, please reply with *YES* to confirm you can serve, or *NO* if you cannot make it for *${sType}* (*${sDate}* — *${posName}*).`;
     return {
       handled: true,
@@ -694,15 +779,38 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
       musicianId: musician.id,
       musicianName: musician.name,
       positionName: posName,
-      autoReply,
+      autoReply: whatsappService.capWhatsAppReply(autoReply),
+    };
+  }
+  } // end if (musician && targetAssign && ...)
+
+  // No pending request: keyword/intent parsing for volunteer (or admin)
+  const volResult = await whatsappCommandService.handleVolunteerCommand(dbClient, musician, trimmedBody);
+  if (volResult) {
+    if (volResult.adminRefused) {
+      await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'admin_refused');
+    } else if (volResult.intent) {
+      await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, volResult.intent);
+    }
+    return {
+      ...volResult,
+      musicianId: musician?.id || null,
+      autoReply: whatsappService.capWhatsAppReply(volResult.autoReply),
     };
   }
 
+  // Unmatched fallback: log intent = 'unmatched' and reply with short help menu (never silent)
+  await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'unmatched');
+  const fallbackMenu = isIsaacAdminSender
+    ? whatsappCommandService.ADMIN_MENU_TEXT
+    : whatsappCommandService.VOLUNTEER_MENU_TEXT;
   return {
-    handled: false,
+    handled: true,
     logged: true,
-    serviceId,
-    musicianId: musician.id,
+    intent: 'unmatched',
+    messageId: savedInbound?.id || null,
+    musicianId: musician?.id || null,
+    autoReply: whatsappService.capWhatsAppReply(fallbackMenu),
   };
 }
 

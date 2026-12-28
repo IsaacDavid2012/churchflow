@@ -26,12 +26,23 @@ async function ensureWhatsAppTable(dbClient = defaultDb) {
           position_id UUID REFERENCES positions_template(id) ON DELETE SET NULL,
           direction VARCHAR(20) NOT NULL,
           message_type VARCHAR(50) NOT NULL DEFAULT 'chat',
+          intent VARCHAR(60),
           body TEXT NOT NULL,
           status VARCHAR(30) DEFAULT 'sent',
           metadata JSONB DEFAULT '{}'::jsonb,
           created_at TIMESTAMPTZ DEFAULT NOW()
       );
     `);
+    await dbClient.query(`ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS intent VARCHAR(60);`).catch(() => {});
+    await dbClient.query(`
+      CREATE TABLE IF NOT EXISTS whatsapp_pending_states (
+          musician_id UUID PRIMARY KEY REFERENCES musicians(id) ON DELETE CASCADE,
+          pending_type VARCHAR(60) NOT NULL,
+          context JSONB DEFAULT '{}'::jsonb,
+          expires_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `).catch(() => {});
     if (dbClient === defaultDb) {
       tableInitialized = true;
     }
@@ -141,6 +152,7 @@ async function logWhatsAppMessage({
   positionId = null,
   direction = 'outbound',
   messageType = 'chat',
+  intent = null,
   body,
   status = 'sent',
   metadata = {},
@@ -160,8 +172,8 @@ async function logWhatsAppMessage({
     }
     const res = await dbClient.query(
       `INSERT INTO whatsapp_messages
-        (wa_message_id, chat_jid, phone, contact_name, musician_id, service_id, position_id, direction, message_type, body, status, metadata)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        (wa_message_id, chat_jid, phone, contact_name, musician_id, service_id, position_id, direction, message_type, intent, body, status, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        RETURNING *`,
       [
         waMessageId,
@@ -173,6 +185,7 @@ async function logWhatsAppMessage({
         positionId || null,
         direction,
         messageType,
+        intent,
         body,
         status,
         JSON.stringify(metadata || {}),
@@ -183,6 +196,54 @@ async function logWhatsAppMessage({
     console.warn('[WhatsApp DB Log Warning]:', err.message);
     return null;
   }
+}
+
+async function markWhatsAppMessageIntent(dbClient = defaultDb, messageRowId, intent) {
+  if (!messageRowId || !intent) return;
+  try {
+    await dbClient.query('UPDATE whatsapp_messages SET intent = $1 WHERE id = $2', [intent, messageRowId]);
+  } catch (_) {}
+}
+
+async function getPendingState(dbClient = defaultDb, musicianId) {
+  if (!musicianId) return null;
+  try {
+    await ensureWhatsAppTable(dbClient);
+    const res = await dbClient.query(
+      `SELECT * FROM whatsapp_pending_states WHERE musician_id = $1 AND expires_at > NOW() LIMIT 1`,
+      [musicianId]
+    );
+    return res.rows[0] || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setPendingState(dbClient = defaultDb, musicianId, pendingType, context = {}, ttlMinutes = 60) {
+  if (!musicianId || !pendingType) return;
+  try {
+    await ensureWhatsAppTable(dbClient);
+    await dbClient.query(
+      `INSERT INTO whatsapp_pending_states (musician_id, pending_type, context, expires_at, updated_at)
+       VALUES ($1, $2, $3, NOW() + ($4 || ' minutes')::interval, NOW())
+       ON CONFLICT (musician_id)
+       DO UPDATE SET pending_type = EXCLUDED.pending_type, context = EXCLUDED.context, expires_at = EXCLUDED.expires_at, updated_at = NOW()`,
+      [musicianId, pendingType, JSON.stringify(context || {}), String(ttlMinutes)]
+    );
+  } catch (_) {}
+}
+
+async function clearPendingState(dbClient = defaultDb, musicianId) {
+  if (!musicianId) return;
+  try {
+    await dbClient.query('DELETE FROM whatsapp_pending_states WHERE musician_id = $1', [musicianId]);
+  } catch (_) {}
+}
+
+function capWhatsAppReply(text, maxLen = 999) {
+  const str = String(text || '').trim();
+  if (str.length <= maxLen) return str;
+  return str.slice(0, maxLen - 3).trimEnd() + '...';
 }
 
 /**
@@ -286,7 +347,10 @@ async function sendVolunteerRsvpInvite({ musician, service, positionName, positi
     return { success: false, error: 'Volunteer has no phone number on record' };
   }
 
-  const sDate = service.service_date || 'Sunday';
+  const sDate =
+    service.service_date instanceof Date
+      ? service.service_date.toISOString().split('T')[0]
+      : service.service_date || 'Sunday';
   const sTime = service.service_time || '10:00 AM';
   const sType = service.service_type || 'Sunday Celebration';
 
@@ -378,7 +442,10 @@ async function sendLineupFinalisedAlert({
     return { success: false, error: 'Volunteer has no phone number on record' };
   }
 
-  const sDate = service.service_date || 'Sunday';
+  const sDate =
+    service.service_date instanceof Date
+      ? service.service_date.toISOString().split('T')[0]
+      : service.service_date || 'Sunday';
   const sTime = service.service_time || '10:00 AM';
   const sType = service.service_type || 'Sunday Celebration';
 
@@ -539,7 +606,10 @@ The slot is currently vacant. Please check the lineup and assign a replacement:
 async function broadcastServiceRunSheet({ groupId, service, lineup = [], planItems = [] }) {
   if (!groupId) return { success: false, error: 'No group JID specified' };
 
-  const sDate = service.service_date || 'Sunday';
+  const sDate =
+    service.service_date instanceof Date
+      ? service.service_date.toISOString().split('T')[0]
+      : service.service_date || 'Sunday';
   const sTime = service.service_time || '10:00 AM';
   const sType = service.service_type || 'Sunday Celebration';
 
@@ -578,12 +648,169 @@ ${service.campus_name ? `🏛️ Campus: ${service.campus_name}\n` : ''}${servic
   });
 }
 
+/**
+ * Send the full confirmed lineup & setlist to all active Admin phones via WhatsApp.
+ */
+async function sendAdminLineupConfirmedAlert({ dbClient = defaultDb, serviceId, confirmedBy = null }) {
+  if (!serviceId) return { success: false, error: 'serviceId is required', sentCount: 0 };
+
+  const sRes = await dbClient.query(
+    `SELECT s.*, c.name AS campus_name
+     FROM services s
+     LEFT JOIN campuses c ON c.id = s.campus_id
+     WHERE s.id = $1`,
+    [serviceId]
+  );
+  if (sRes.rows.length === 0) {
+    return { success: false, error: 'Service not found', sentCount: 0 };
+  }
+  const service = sRes.rows[0];
+
+  const assignRes = await dbClient.query(
+    `SELECT a.role_slot, a.status,
+            m.name AS musician_name,
+            p.name AS position_name
+     FROM assignments a
+     JOIN positions_template p ON p.id = a.position_id
+     LEFT JOIN musicians m ON m.id = a.musician_id
+     WHERE a.service_id = $1 AND a.role_slot = 'primary'
+     ORDER BY p.sort_order ASC, p.name ASC`,
+    [serviceId]
+  );
+
+  const planRes = await dbClient.query(
+    `SELECT spi.*, sng.title AS song_title, sng.default_key AS song_key
+     FROM service_plan_items spi
+     LEFT JOIN songs sng ON sng.id = spi.song_id
+     WHERE spi.service_id = $1
+     ORDER BY spi.item_order ASC`,
+    [serviceId]
+  );
+
+  const sDate =
+    service.service_date instanceof Date
+      ? service.service_date.toISOString().split('T')[0]
+      : service.service_date || 'Sunday';
+  const sTime = service.service_time || '10:00 AM';
+  const sType = service.service_type || 'Sunday Celebration';
+
+  const lineupLines = assignRes.rows.map((r) => {
+    const person = r.musician_name || 'Unassigned';
+    const icon = r.musician_name ? '✅' : '⚠️';
+    return `${icon} *${r.position_name}*: ${person}`;
+  });
+
+  const setlistLines = planRes.rows.map((p, idx) => {
+    const duration = p.duration_minutes ? ` (${p.duration_minutes}m)` : '';
+    const keyStr = p.song_key ? ` [Key ${p.song_key}]` : '';
+    const presenter = p.leader || p.presenter ? ` — ${p.leader || p.presenter}` : '';
+    return `${idx + 1}. *${p.song_title || p.title}*${keyStr}${duration}${presenter}`;
+  });
+
+  const publicLink = service.token
+    ? `${PUBLIC_BASE_URL}/avail/${service.token}`
+    : PUBLIC_BASE_URL;
+
+  const lines = [
+    `🕊️ *Jesus My Rock Church — Lineup Confirmed!*`,
+    `🗓️ *${sType}*`,
+    `📅 *Date:* ${sDate}`,
+    `⏰ *Time:* ${sTime}`,
+    service.campus_name ? `📍 *Campus:* ${service.campus_name}` : '',
+    service.theme ? `🎯 *Theme:* "${service.theme}"` : '',
+    confirmedBy ? `👤 *Confirmed by:* ${confirmedBy}` : '',
+    '',
+    `✅ *FINAL SERVING LINEUP:*`,
+    ...(lineupLines.length > 0 ? lineupLines : ['• No assignments recorded']),
+    ...(setlistLines.length > 0 ? ['', '🎵 *WORSHIP SETLIST & RUN SHEET:*', ...setlistLines] : []),
+    '',
+    `👉 *Live run-sheet:*`,
+    publicLink,
+  ].filter((line) => line !== '');
+
+  const msg = lines.join('\n');
+
+  // Collect active admin recipients and deduplicate by normalized phone digits
+  const adminRes = await dbClient.query(
+    `SELECT u.id AS user_id, u.name AS user_name,
+            m.id AS musician_id, m.phone AS musician_phone
+     FROM users u
+     LEFT JOIN musicians m
+       ON (m.user_id = u.id OR LOWER(m.name) = LOWER(u.name))
+      AND m.active = true
+     WHERE u.status = 'active'
+       AND LOWER(u.role) = 'admin'
+     ORDER BY u.created_at ASC, m.created_at ASC`
+  );
+
+  // Also check wa_identities if available
+  const waPhoneByUserId = new Map();
+  try {
+    const waRes = await dbClient.query(
+      `SELECT user_id, phone_e164 FROM wa_identities WHERE verified = true AND phone_e164 IS NOT NULL`
+    );
+    for (const row of waRes.rows) {
+      if (row.user_id && row.phone_e164 && !waPhoneByUserId.has(row.user_id)) {
+        waPhoneByUserId.set(row.user_id, row.phone_e164);
+      }
+    }
+  } catch (_) {}
+
+  const recipients = [];
+  const seenPhones = new Set();
+
+  for (const row of adminRes.rows) {
+    const rawPhone = row.musician_phone || waPhoneByUserId.get(row.user_id);
+    const digits = normalizePhoneDigits(rawPhone);
+    if (!digits || seenPhones.has(digits)) continue;
+    seenPhones.add(digits);
+    recipients.push({
+      name: row.user_name,
+      phone: rawPhone,
+      musicianId: row.musician_id || null,
+    });
+  }
+
+  const results = [];
+  for (const recipient of recipients) {
+    const sendRes = await module.exports.sendMessage(recipient.phone, msg, {
+      dbClient,
+      contactName: recipient.name,
+      musicianId: recipient.musicianId,
+      serviceId: service.id,
+      messageType: 'lineup_confirmed_admin',
+      metadata: { confirmedBy: confirmedBy || null },
+    });
+    results.push({
+      name: recipient.name,
+      phone: recipient.phone,
+      success: Boolean(sendRes.success),
+      error: sendRes.error || null,
+    });
+    if (recipients.length > 1) {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
+  return {
+    success: true,
+    sentCount: results.filter((r) => r.success).length,
+    totalAdmins: recipients.length,
+    details: results,
+  };
+}
+
 module.exports = {
   WA_INTERNAL_TOKEN,
   ensureWhatsAppTable,
   normalizePhoneDigits,
   formatWhatsAppJid,
   logWhatsAppMessage,
+  markWhatsAppMessageIntent,
+  getPendingState,
+  setPendingState,
+  clearPendingState,
+  capWhatsAppReply,
   isReady,
   getGatewayStatus,
   getChats,
@@ -597,4 +824,5 @@ module.exports = {
   sendSingleVolunteerScheduleUpdate,
   sendLeaderUnfilledSlotAlert,
   broadcastServiceRunSheet,
+  sendAdminLineupConfirmedAlert,
 };

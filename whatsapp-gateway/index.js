@@ -15,23 +15,42 @@ const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcodeTerminal = require('qrcode-terminal');
 const QRCode = require('qrcode');
 const { startReminderScheduler } = require('./reminder_scheduler');
+const {
+  authenticateCaller,
+  OutboundIdRegistry,
+  parseAllowlist,
+  routeInboundMessage,
+} = require('./router');
 
 dns.setDefaultResultOrder('ipv4first');
 
 // Configuration
 const PORT = parseInt(process.env.PORT || process.env.WA_GATEWAY_PORT || '8001', 10);
-const INTERNAL_TOKEN =
+const LEGACY_INTERNAL_TOKEN =
   process.env.WA_INTERNAL_TOKEN && process.env.WA_INTERNAL_TOKEN.trim().length >= 32
     ? process.env.WA_INTERNAL_TOKEN.trim()
     : process.env.NODE_ENV === 'test'
     ? 'test_only_wa_internal_token_min_32_chars_2026'
     : null;
+const WA_TOKEN_SERVESYNC =
+  process.env.WA_TOKEN_SERVESYNC && process.env.WA_TOKEN_SERVESYNC.trim().length >= 32
+    ? process.env.WA_TOKEN_SERVESYNC.trim()
+    : LEGACY_INTERNAL_TOKEN;
+const WA_TOKEN_MAILFLARE =
+  process.env.WA_TOKEN_MAILFLARE && process.env.WA_TOKEN_MAILFLARE.trim().length >= 32
+    ? process.env.WA_TOKEN_MAILFLARE.trim()
+    : null;
+const INTERNAL_TOKEN = WA_TOKEN_SERVESYNC || WA_TOKEN_MAILFLARE;
 if (!INTERNAL_TOKEN) {
-  console.error('[FATAL] WA_INTERNAL_TOKEN is required and must be at least 32 characters.');
+  console.error('[FATAL] At least one of WA_INTERNAL_TOKEN, WA_TOKEN_SERVESYNC, or WA_TOKEN_MAILFLARE (>= 32 chars) is required.');
   process.exit(1);
 }
 const SESSION_DATA_PATH = process.env.SESSION_DATA_PATH || path.join(__dirname, 'data', 'wwebjs_auth');
 const CLIENT_ID = process.env.CLIENT_ID || 'isaac_ai_session';
+const outboundRegistry = new OutboundIdRegistry(path.join(SESSION_DATA_PATH, 'outbound_registry.json'));
+const MAILFLARE_ALLOWLIST = parseAllowlist(process.env.WA_MAILFLARE_ALLOWED_NUMBERS);
+const WA_MAILFLARE_WEBHOOK_URL = (process.env.WA_MAILFLARE_WEBHOOK_URL || '').trim();
+const WA_INBOUND_TOKEN_MAILFLARE = (process.env.WA_INBOUND_TOKEN_MAILFLARE || '').trim();
 const SERVESYNC_WEBHOOK_URLS = (
   process.env.SERVESYNC_WEBHOOK_URL ||
   'http://127.0.0.1:3030/api/whatsapp/webhook,http://127.0.0.1:3000/api/whatsapp/webhook'
@@ -41,9 +60,9 @@ const SERVESYNC_WEBHOOK_URLS = (
   .filter(Boolean);
 
 /**
- * Forward inbound/outbound WhatsApp events to ServeSync Backend Webhook
+ * Forward inbound/outbound WhatsApp events to a target backend webhook
  */
-function postWebhookUrl(urlStr, payload) {
+function postWebhookUrl(urlStr, payload, bearerToken = INTERNAL_TOKEN) {
   return new Promise((resolve) => {
     try {
       const parsedUrl = new URL(urlStr);
@@ -57,7 +76,7 @@ function postWebhookUrl(urlStr, payload) {
           method: 'POST',
           timeout: 6000,
           headers: {
-            Authorization: `Bearer ${INTERNAL_TOKEN}`,
+            Authorization: `Bearer ${bearerToken}`,
             'Content-Type': 'application/json',
             'Content-Length': Buffer.byteLength(data),
           },
@@ -93,12 +112,25 @@ function postWebhookUrl(urlStr, payload) {
 
 async function notifyServeSyncWebhook(payload) {
   for (const url of SERVESYNC_WEBHOOK_URLS) {
-    const res = await postWebhookUrl(url, payload);
+    const res = await postWebhookUrl(url, payload, INTERNAL_TOKEN);
     if (res.ok) {
       return res.data;
     }
   }
   return null;
+}
+
+async function notifyMailflareWebhook(payload) {
+  if (!WA_MAILFLARE_WEBHOOK_URL || !WA_INBOUND_TOKEN_MAILFLARE) {
+    console.warn('[Router] Mailflare webhook URL or token not configured; dropping message', payload.id);
+    return null;
+  }
+  const res = await postWebhookUrl(WA_MAILFLARE_WEBHOOK_URL, payload, WA_INBOUND_TOKEN_MAILFLARE);
+  if (!res.ok) {
+    console.warn(`[Router] Mailflare webhook failed (${res.status || res.error}) for ${payload.id}`);
+    return null;
+  }
+  return res.data;
 }
 
 // Chrome executable discovery: Always prefer native Google Chrome over Snap Chromium
@@ -132,6 +164,7 @@ let latestQrDataUrl = null;
 
 // Initialize WhatsApp Web Client with persistent LocalAuth
 const client = new Client({
+  userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
   authStrategy: new LocalAuth({
     dataPath: SESSION_DATA_PATH,
     clientId: CLIENT_ID,
@@ -191,21 +224,17 @@ client.on('disconnected', (reason) => {
   console.warn('⚠️ [WhatsApp Gateway] WhatsApp disconnected:', reason);
 });
 
-// Middleware: Authenticate internal requests (constant-time comparison)
+// Middleware: Authenticate internal requests (constant-time comparison, per-caller tagging)
 function verifyToken(req, res, next) {
-  const auth = req.headers.authorization;
-  if (!auth || !auth.startsWith('Bearer ')) {
+  const caller = authenticateCaller(req.headers.authorization, {
+    servesync: WA_TOKEN_SERVESYNC,
+    mailflare: WA_TOKEN_MAILFLARE,
+    legacyInternal: LEGACY_INTERNAL_TOKEN,
+  });
+  if (!caller) {
     return res.status(403).json({ error: 'Unauthorized bearer token' });
   }
-  const provided = Buffer.from(auth.slice(7), 'utf8');
-  const expected = Buffer.from(INTERNAL_TOKEN, 'utf8');
-  if (provided.length !== expected.length) {
-    crypto.timingSafeEqual(provided, provided);
-    return res.status(403).json({ error: 'Unauthorized bearer token' });
-  }
-  if (!crypto.timingSafeEqual(provided, expected)) {
-    return res.status(403).json({ error: 'Unauthorized bearer token' });
-  }
+  req.waCaller = caller;
   next();
 }
 
@@ -269,12 +298,15 @@ async function extractContactInfo(msg, targetJid) {
 }
 
 // Inbound message routing:
-// Forward ALL incoming messages to ServeSync Backend (for In-App WhatsApp Hub & YES/NO RSVP handling).
-// Jarvis AI / Antigravity (agy) is disabled here because another service uses agy.
+// Deterministic router for Mailflare and ServeSync on one WhatsApp number.
 client.on('message', async (msg) => {
   try {
+    if (!msg || msg.fromMe) return;
     const sender = msg.from || '';
-    if (sender === 'status@broadcast') return;
+    if (!sender || sender === 'status@broadcast') return;
+
+    const msgId = msg.id ? msg.id._serialized : null;
+    if (msgId && outboundRegistry.has(msgId)) return;
 
     const body = msg.body ? msg.body.trim() : '';
     if (!body) return;
@@ -294,22 +326,62 @@ client.on('message', async (msg) => {
       } catch (_) {}
     }
 
-    // Notify ServeSync Backend Webhook (logs message to Isaac's inbox & evaluates YES/NO RSVP replies)
-    const webhookRes = await notifyServeSyncWebhook({
-      event: 'message_inbound',
-      wa_message_id: msg.id ? msg.id._serialized : null,
-      chat_jid: sender,
-      from: sender,
+    const routeRes = routeInboundMessage({
+      id: msgId,
+      fromMe: Boolean(msg.fromMe),
+      chatId: sender,
+      senderJid: sender,
       phone,
-      contact_name: contactName,
       body,
-      is_group: isGroup,
-      quoted_msg_id: quotedMsgId,
-      quoted_body: quotedBody,
-      timestamp: msg.timestamp ? msg.timestamp * 1000 : Date.now(),
+      quotedMessageId: quotedMsgId,
+      knownLidPhones: KNOWN_LID_PHONES,
+      allowlist: MAILFLARE_ALLOWLIST,
+      registry: outboundRegistry,
     });
 
-    if (webhookRes && (webhookRes.autoReply || (Array.isArray(webhookRes.autoReplies) && webhookRes.autoReplies.length > 0))) {
+    if (routeRes.action === 'ignore') {
+      return;
+    }
+
+    if (routeRes.action === 'drop') {
+      console.warn(`[Router] Dropped message ${msgId || 'unknown'} (${routeRes.reason}) from ${routeRes.senderDigits || sender}`);
+      return;
+    }
+
+    const routedTo = routeRes.target;
+    const preview = routeRes.isAllowlisted ? routeRes.body : routeRes.body.slice(0, 50);
+    console.log(`[Router] msg=${msgId || 'unknown'} routed_to=${routedTo} reason=${routeRes.reason} body="${preview}"`);
+
+    const fromLid = sender.toLowerCase().endsWith('@lid') ? sender : null;
+    const tsMs = msg.timestamp ? msg.timestamp * 1000 : Date.now();
+    const payload = {
+      id: msgId,
+      from: routeRes.senderDigits,
+      from_lid: fromLid,
+      name: contactName,
+      body: routeRes.body,
+      timestamp: tsMs,
+      chat_id: sender,
+      is_group: isGroup,
+      quoted_message_id: quotedMsgId,
+      routed_to: routedTo,
+      // ServeSync backward-compatible fields
+      event: 'message_inbound',
+      wa_message_id: msgId,
+      chat_jid: sender,
+      phone: routeRes.senderDigits || phone,
+      contact_name: contactName,
+      quoted_msg_id: quotedMsgId,
+      quoted_body: quotedBody,
+    };
+
+    const webhookRes =
+      routedTo === 'mailflare'
+        ? await notifyMailflareWebhook(payload)
+        : await notifyServeSyncWebhook(payload);
+
+    const singleReply = webhookRes && (webhookRes.autoReply || webhookRes.reply);
+    if (webhookRes && (singleReply || (Array.isArray(webhookRes.autoReplies) && webhookRes.autoReplies.length > 0))) {
       try {
         await msg.react(
           webhookRes.rsvpStatus === 'confirmed'
@@ -325,7 +397,7 @@ client.on('message', async (msg) => {
       const repliesToSend =
         Array.isArray(webhookRes.autoReplies) && webhookRes.autoReplies.length > 0
           ? webhookRes.autoReplies.filter(Boolean)
-          : [webhookRes.autoReply].filter(Boolean);
+          : [singleReply].filter(Boolean);
 
       for (let i = 0; i < repliesToSend.length; i++) {
         const replyText = repliesToSend[i];
@@ -334,14 +406,18 @@ client.on('message', async (msg) => {
         setTimeout(() => recentApiOutboundBodies.delete(bodyKey), 15000);
 
         const sentReply = i === 0 ? await msg.reply(replyText) : await client.sendMessage(sender, replyText);
-        console.log(`💬 [ServeSync Auto-Reply ${i + 1}/${repliesToSend.length}] to ${sender}: "${replyText.slice(0, 80)}..."`);
+        const sentReplyId = sentReply && sentReply.id ? sentReply.id._serialized : null;
+        if (sentReplyId) {
+          outboundRegistry.record(sentReplyId, routedTo);
+        }
+        console.log(`💬 [${routedTo} Auto-Reply ${i + 1}/${repliesToSend.length}] to ${sender}: "${replyText.slice(0, 50)}..."`);
 
-        if (sentReply && sentReply.id) {
+        if (routedTo === 'servesync' && sentReplyId) {
           notifyServeSyncWebhook({
             event: 'message_outbound',
-            wa_message_id: sentReply.id._serialized,
+            wa_message_id: sentReplyId,
             chat_jid: sender,
-            phone,
+            phone: routeRes.senderDigits || phone,
             contact_name: contactName,
             body: replyText,
             message_type: webhookRes.isCommandCenter ? 'command_center' : 'rsvp_reply',
@@ -358,7 +434,7 @@ client.on('message', async (msg) => {
       return;
     }
 
-    console.log(`📥 [ServeSync Inbox] Stored message from ${contactName || phone || sender}: "${body.slice(0, 60)}"`);
+    console.log(`📥 [${routedTo} Inbox] Stored message from ${contactName || routeRes.senderDigits || sender}: "${routeRes.body.slice(0, 50)}"`);
   } catch (err) {
     console.error('Inbound message processing error:', err.message);
   }
@@ -405,6 +481,24 @@ app.get('/health', (req, res) => {
     account: client.info ? client.info.wid?._serialized : null,
     pushname: client.info ? client.info.pushname : null,
   });
+});
+
+// Request a phone-number pairing code (for "Link with phone number instead")
+app.post('/pair-code', verifyToken, async (req, res) => {
+  try {
+    if (isReady) {
+      return res.status(409).json({ error: 'Client is already linked and ready' });
+    }
+    const digits = String(req.body?.phone || '').replace(/\D/g, '');
+    if (digits.length < 8 || digits.length > 15) {
+      return res.status(400).json({ error: 'Valid international phone number required (digits only, e.g. 60123456789)' });
+    }
+    const code = await client.requestPairingCode(digits);
+    return res.json({ ok: true, phone: digits, code });
+  } catch (err) {
+    console.error('[WA Gateway] Pairing code error:', err.message);
+    return res.status(500).json({ error: 'Failed to request pairing code: ' + err.message });
+  }
 });
 
 // Web page & API to scan or check QR (protected by internal gateway token)
@@ -603,11 +697,15 @@ app.post('/send', verifyToken, async (req, res) => {
 
     const sent = await enqueueSend(targetJid, text, dedupe_key);
     const msgId = sent && sent.id ? sent.id._serialized : null;
+    const caller = req.waCaller || 'servesync';
+    if (msgId) {
+      outboundRegistry.record(msgId, caller);
+    }
     if (sent && sent.to && sent.to.endsWith('@lid') && targetJid.endsWith('@c.us')) {
       KNOWN_LID_PHONES[String(sent.to).toLowerCase()] = targetJid.split('@')[0].replace(/\D/g, '');
     }
-    console.log(`📤 [Dispatched Outbound] Sent to ${targetJid} (ID: ${msgId}): "${text.slice(0, 50)}..."`);
-    res.json({ success: true, status: 'ok', sent_to: targetJid, message_id: msgId });
+    console.log(`📤 [${caller} Outbound] Sent to ${targetJid} (ID: ${msgId}): "${text.slice(0, 50)}..."`);
+    res.json({ success: true, status: 'ok', sent_to: targetJid, message_id: msgId, caller });
   } catch (err) {
     console.error('⚠️ [Outbound Error]:', err.message);
     res.status(500).json({ success: false, error: err.message });

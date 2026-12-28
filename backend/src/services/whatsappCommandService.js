@@ -1461,6 +1461,13 @@ async function handleLeaderCommand(dbClient, musician, privilege, rawText) {
       "UPDATE assignments SET status = 'confirmed' WHERE service_id = $1 AND role_slot = 'primary' AND musician_id IS NOT NULL AND status != 'declined'",
       [srv.id]
     );
+
+    whatsappService.sendAdminLineupConfirmedAlert({
+      dbClient,
+      serviceId: srv.id,
+      confirmedBy: musician.name,
+    }).catch((err) => console.error('[WhatsApp Admin Lineup Alert Error]:', err));
+
     return {
       handled: true,
       isCommandCenter: true,
@@ -1607,11 +1614,248 @@ async function notifyServiceLeadersOnRsvp({
   }
 }
 
+const VOLUNTEER_MENU_TEXT = [
+  'ServeSync Volunteer Menu:',
+  '- my roster / schedule : view your upcoming services',
+  '- songs : view songs for your next service',
+  '- unavailable YYYY-MM-DD : mark dates away',
+  '- rehearsal yes / no : reply to rehearsal',
+  '- swap <name> : request a swap with a teammate',
+  '- accept swap / decline swap : respond to a swap',
+  '- menu / help : show this menu',
+].join('\n');
+
+const ADMIN_MENU_TEXT = [
+  'ServeSync Admin Menu (Full):',
+  '- plan / #plan : plan or auto-shuffle next service',
+  '- status : view upcoming service lineup',
+  '- edit / assign <role> <name> : edit roster',
+  '- approve / reject : approve or reject pending action',
+  '- cancel role <role> : remove a role from next service',
+  '- send / confirm : send roster invites',
+  '- my roster / songs / unavailable YYYY-MM-DD',
+  '- menu / help : show this menu',
+].join('\n');
+
+/**
+ * Strictly verify admin Isaac via wa_identities + active users table.
+ * Never grants admin based solely on an unlinked phone number.
+ */
+async function isIsaacWhatsAppAdmin(dbClient, musician, senderIdentifiers = {}) {
+  const rawJid = String(senderIdentifiers.rawJid || '').trim().toLowerCase();
+  const phoneDigits = whatsappService.normalizePhoneDigits(senderIdentifiers.phone || rawJid);
+  const musicianId = musician?.id || null;
+
+  try {
+    const res = await dbClient.query(
+      `SELECT u.id, u.username, u.name, u.role, u.status
+       FROM wa_identities wi
+       JOIN users u ON u.id = wi.user_id
+       WHERE wi.verified = true
+         AND u.status = 'active'
+         AND LOWER(u.role) = 'admin'
+         AND (LOWER(u.username) = 'isaac' OR LOWER(u.name) = 'isaac')
+         AND (
+           ($1 <> '' AND LOWER(COALESCE(wi.wa_lid, '')) = $1)
+           OR ($2 <> '' AND COALESCE(wi.phone_e164, '') = $2)
+           OR wi.musician_id = $3
+         )
+       LIMIT 1`,
+      [rawJid, phoneDigits, musicianId]
+    );
+    return res.rows.length > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Classify free-text replies to a pending RSVP/rehearsal/swap prompt.
+ */
+function classifyRsvpFreeText(text) {
+  const clean = String(text || '').trim();
+  const lower = clean.toLowerCase().replace(/[.!?]+$/g, '').trim();
+  if (!lower) return { intent: null };
+
+  const swapWithMatch = clean.match(/\bswap(?:\s+with)?\s+([a-z][a-z\s.'-]{1,40})$/i);
+  if (swapWithMatch) {
+    return { intent: 'swap', swapTarget: swapWithMatch[1].trim() };
+  }
+
+  const ambiguousPhrases = [
+    'maybe', 'not sure', 'unsure', 'might', 'depends', 'let me check', 'checking',
+    'i will check', "i'll check", 'not certain', 'possibly',
+  ];
+  if (ambiguousPhrases.some((p) => lower === p || lower.includes(p))) {
+    return { intent: 'ambiguous' };
+  }
+
+  const exactYes = new Set([
+    'yes', 'y', 'confirm', 'confirmed', 'accept', 'accepted', 'ok', 'okay', 'sure',
+    'available', 'free', "i'm free", 'im free', 'i am free', 'can', 'can make it',
+    'i can make it', 'count me in', 'attending', 'will be there', "i'll be there",
+  ]);
+  if (exactYes.has(lower)) {
+    return { intent: 'yes' };
+  }
+
+  const exactNo = new Set([
+    'no', 'n', 'decline', 'declined', 'cant', "can't", 'cannot', 'unavailable',
+    'busy', 'not available', 'not free', 'unable', "can't make it", 'cant make it',
+    'cannot make it', "i can't make it", 'i cant make it', 'i cannot make it',
+    'skip', 'pass', 'absent',
+  ]);
+  if (exactNo.has(lower)) {
+    return { intent: 'no' };
+  }
+
+  if (/\b(can't make it|cant make it|cannot make it|not available|unavailable|not free|won't be able|wont be able|unable to make|busy)\b/i.test(lower)) {
+    return { intent: 'no' };
+  }
+  if (/\b(i'm free|im free|i am free|i can make it|available to serve|count me in|confirming)\b/i.test(lower)) {
+    return { intent: 'yes' };
+  }
+
+  return { intent: null };
+}
+
+function isAdminOnlyCommandText(text) {
+  const clean = String(text || '').trim();
+  const lower = clean.toLowerCase();
+  const adminExact = new Set([
+    'approve', 'reject', 'plan', 'edit', 'send', 'confirm', 'cancel',
+    '0', '1', '1a', '1b', '1c', '1d', '2', '3', '4', '5', '6',
+    'admin', 'admin menu', 'people', 'users', 'messenger', 'hub',
+  ]);
+  if (adminExact.has(lower)) return true;
+  if (
+    lower.startsWith('#plan') ||
+    lower.startsWith('assign ') ||
+    lower.startsWith('service:') ||
+    lower.startsWith('cancel role ') ||
+    lower.startsWith('edit ') ||
+    lower.startsWith('approve ') ||
+    lower.startsWith('reject ')
+  ) {
+    return true;
+  }
+  const lines = clean.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.filter((l) => l.includes(':')).length >= 2) {
+    return true;
+  }
+  return false;
+}
+
+async function handleVolunteerCommand(dbClient, musician, rawText) {
+  const clean = String(rawText || '').trim();
+  const lower = clean.toLowerCase();
+
+  if (isAdminOnlyCommandText(clean)) {
+    return {
+      handled: true,
+      adminRefused: true,
+      intent: 'admin_refused',
+      autoReply: 'That command is for admins only.',
+    };
+  }
+
+  if (['menu', 'help', 'start', 'hi', 'hello', 'hey'].includes(lower)) {
+    return {
+      handled: true,
+      intent: 'menu',
+      autoReply: VOLUNTEER_MENU_TEXT,
+    };
+  }
+
+  if (/\b(my roster|roster|my schedule|schedule|upcoming)\b/i.test(lower)) {
+    if (!musician?.id) {
+      return {
+        handled: true,
+        intent: 'roster',
+        autoReply: 'Your number is not linked to a volunteer profile yet. Contact an admin to link your account.',
+      };
+    }
+    const res = await dbClient.query(
+      `SELECT s.service_date, s.service_time, s.service_type, p.name AS position_name, a.status
+       FROM assignments a
+       JOIN services s ON s.id = a.service_id
+       JOIN positions_template p ON p.id = a.position_id
+       WHERE a.musician_id = $1 AND s.service_date >= CURRENT_DATE
+       ORDER BY s.service_date ASC
+       LIMIT 5`,
+      [musician.id]
+    );
+    if (res.rows.length === 0) {
+      return {
+        handled: true,
+        intent: 'roster',
+        autoReply: `Hi ${musician.name}, you have no upcoming scheduled services.`,
+      };
+    }
+    const lines = res.rows.map(
+      (r) => `- ${r.service_date} (${r.service_type || 'Service'}): ${r.position_name} [${r.status}]`
+    );
+    return {
+      handled: true,
+      intent: 'roster',
+      autoReply: `Upcoming roster for ${musician.name}:\n${lines.join('\n')}`,
+    };
+  }
+
+  if (/\b(songs|setlist|song list)\b/i.test(lower)) {
+    const svcRes = await dbClient.query(
+      `SELECT id, service_date, service_type FROM services WHERE service_date >= CURRENT_DATE ORDER BY service_date ASC LIMIT 1`
+    );
+    if (svcRes.rows.length === 0) {
+      return { handled: true, intent: 'songs', autoReply: 'No upcoming service found.' };
+    }
+    const svc = svcRes.rows[0];
+    const songsRes = await dbClient.query(
+      `SELECT sg.title, ss.key_override, sg.default_key
+       FROM service_songs ss
+       JOIN songs sg ON sg.id = ss.song_id
+       WHERE ss.service_id = $1
+       ORDER BY ss.sort_order ASC
+       LIMIT 10`,
+      [svc.id]
+    ).catch(() => ({ rows: [] }));
+    if (songsRes.rows.length === 0) {
+      return {
+        handled: true,
+        intent: 'songs',
+        autoReply: `No songs set yet for ${svc.service_date} (${svc.service_type || 'Service'}).`,
+      };
+    }
+    const lines = songsRes.rows.map((s, idx) => `${idx + 1}. ${s.title}${s.key_override || s.default_key ? ` (${s.key_override || s.default_key})` : ''}`);
+    return {
+      handled: true,
+      intent: 'songs',
+      autoReply: `Songs for ${svc.service_date}:\n${lines.join('\n')}`,
+    };
+  }
+
+  if (/^(unavailable|away|blackout)$/i.test(lower)) {
+    return {
+      handled: true,
+      intent: 'unavailable_help',
+      autoReply: 'To mark dates away, reply: unavailable YYYY-MM-DD (or: away YYYY-MM-DD to YYYY-MM-DD).',
+    };
+  }
+
+  return null;
+}
+
 module.exports = {
+  VOLUNTEER_MENU_TEXT,
+  ADMIN_MENU_TEXT,
   getLeaderPrivilege,
+  isIsaacWhatsAppAdmin,
   getLeaderSession,
   saveLeaderSession,
   isCommandCenterInput,
+  classifyRsvpFreeText,
+  isAdminOnlyCommandText,
+  handleVolunteerCommand,
   parseFlexibleDate,
   resolveMusicianFromInput,
   parsePastedTemplate,

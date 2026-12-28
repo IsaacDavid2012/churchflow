@@ -455,6 +455,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
     position_id UUID REFERENCES positions_template(id) ON DELETE SET NULL,
     direction VARCHAR(20) NOT NULL, -- 'inbound' | 'outbound'
     message_type VARCHAR(50) NOT NULL DEFAULT 'chat', -- 'chat' | 'rsvp_invite' | 'rsvp_reminder' | 'rsvp_promotion' | 'rsvp_reply' | 'schedule_update' | 'broadcast'
+    intent VARCHAR(60),
     body TEXT NOT NULL,
     status VARCHAR(30) DEFAULT 'sent', -- 'sent' | 'delivered' | 'read' | 'received' | 'failed'
     metadata JSONB DEFAULT '{}'::jsonb,
