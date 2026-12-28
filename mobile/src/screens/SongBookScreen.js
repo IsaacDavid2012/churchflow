@@ -22,6 +22,7 @@ import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as Print from 'expo-print';
 import * as DocumentPicker from 'expo-document-picker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
 import ChordDiagramModal from '../components/ChordDiagramModal';
@@ -146,6 +147,7 @@ export default function SongBookScreen({
   const [setlists, setSetlists] = useState([]);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isOfflineCache, setIsOfflineCache] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedKey, setSelectedKey] = useState('All');
 
@@ -222,12 +224,13 @@ export default function SongBookScreen({
   };
 
   const fetchLibrary = async (targetScope = activeTab) => {
+    const scopeParam = targetScope === 'team' ? 'team' : 'user';
+    const cacheKey = `@churchflow_songbook_lib_${scopeParam}`;
     try {
       setLoading(true);
-      const scopeParam = targetScope === 'team' ? 'team' : 'user';
       const [songsRes, setlistsRes, meRes] = await Promise.all([
-        api.getSongbookSongs({ scope: scopeParam, limit: 1000 }).catch(() => ({ songs: [] })),
-        api.getSongbookSetlists({ scope: scopeParam }).catch(() => []),
+        api.getSongbookSongs({ scope: scopeParam, limit: 1000 }).catch(() => null),
+        api.getSongbookSetlists({ scope: scopeParam }).catch(() => null),
         api.getSongbookMe().catch(() => null),
       ]);
       const loadedSongs = Array.isArray(songsRes?.songs)
@@ -240,11 +243,30 @@ export default function SongBookScreen({
         : Array.isArray(setlistsRes?.setlists)
         ? setlistsRes.setlists
         : [];
-      setSongs(loadedSongs);
-      setSetlists(loadedSetlists);
+      if (songsRes || setlistsRes) {
+        setSongs(loadedSongs);
+        setSetlists(loadedSetlists);
+        setIsOfflineCache(false);
+        AsyncStorage.setItem(cacheKey, JSON.stringify({ songs: loadedSongs, setlists: loadedSetlists })).catch(() => {});
+      } else {
+        const cached = await AsyncStorage.getItem(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          setSongs(parsed.songs || []);
+          setSetlists(parsed.setlists || []);
+          setIsOfflineCache(true);
+        }
+      }
       if (meRes) setProfile(meRes);
     } catch (err) {
       console.error('Fetch SongBook library error:', err);
+      const cached = await AsyncStorage.getItem(cacheKey).catch(() => null);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        setSongs(parsed.songs || []);
+        setSetlists(parsed.setlists || []);
+        setIsOfflineCache(true);
+      }
     } finally {
       setLoading(false);
     }
@@ -305,12 +327,17 @@ export default function SongBookScreen({
     try {
       const data = await api.getSongbookSong(song.id);
       setFullSong(data);
+      AsyncStorage.setItem(`@churchflow_songbook_song_${song.id}`, JSON.stringify(data)).catch(() => {});
       if (overrideKey && data?.key) {
         setSemitones(getSemitoneDiff(data.key, overrideKey));
       }
     } catch (err) {
       console.error('Failed to load song content:', err);
-      if (!song?.content) {
+      const cachedSong = await AsyncStorage.getItem(`@churchflow_songbook_song_${song.id}`).catch(() => null);
+      if (cachedSong) {
+        const parsed = JSON.parse(cachedSong);
+        setFullSong(parsed);
+      } else if (!song?.content) {
         setFullSong(song);
       }
     } finally {
@@ -319,15 +346,31 @@ export default function SongBookScreen({
   };
 
   const openSetlist = async (setlist) => {
+    const setCacheKey = `@churchflow_songbook_setlist_${setlist.id}`;
     try {
       setLoading(true);
       const fullSet = await api.getSongbookSetlist(setlist.id);
+      AsyncStorage.setItem(setCacheKey, JSON.stringify(fullSet)).catch(() => {});
       if (fullSet.songs && fullSet.songs.length > 0) {
+        fullSet.songs.forEach((s) => {
+          if (s?.id && s?.content) {
+            AsyncStorage.setItem(`@churchflow_songbook_song_${s.id}`, JSON.stringify(s)).catch(() => {});
+          }
+        });
         openSongReader(fullSet.songs[0], fullSet);
       } else {
         Alert.alert('Empty Setlist', 'This setlist does not contain any songs yet.');
       }
     } catch (err) {
+      const cachedSet = await AsyncStorage.getItem(setCacheKey).catch(() => null);
+      if (cachedSet) {
+        const parsed = JSON.parse(cachedSet);
+        if (parsed.songs && parsed.songs.length > 0) {
+          setIsOfflineCache(true);
+          openSongReader(parsed.songs[0], parsed);
+          return;
+        }
+      }
       Alert.alert('Error', err.message || 'Failed to open setlist');
     } finally {
       setLoading(false);

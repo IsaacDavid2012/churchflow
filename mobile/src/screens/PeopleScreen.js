@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
+import BlackoutsModal from '../components/BlackoutsModal';
 
 const MINISTRIES = ['All', 'Media Team', 'Production', 'Worship'];
 
@@ -34,6 +35,7 @@ export default function PeopleScreen({ user, isDark = false }) {
 
   // Add / Edit Member Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [blackoutsPerson, setBlackoutsPerson] = useState(null);
   const [editingPerson, setEditingPerson] = useState(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -340,6 +342,13 @@ export default function PeopleScreen({ user, isDark = false }) {
                 })()}
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() => setBlackoutsPerson(item)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: colors.badgeBg }}
+                >
+                  <Ionicons name="calendar-outline" size={13} color={colors.text} />
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text }}>Away</Text>
+                </TouchableOpacity>
                 {!isMember && (
                   <TouchableOpacity
                     onPress={() => handleOpenEditModal(item)}
@@ -811,6 +820,13 @@ export default function PeopleScreen({ user, isDark = false }) {
           </View>
         </View>
       </Modal>
+
+      <BlackoutsModal
+        visible={Boolean(blackoutsPerson)}
+        person={blackoutsPerson}
+        onClose={() => setBlackoutsPerson(null)}
+        isDark={isDark}
+      />
     </View>
   );
 }

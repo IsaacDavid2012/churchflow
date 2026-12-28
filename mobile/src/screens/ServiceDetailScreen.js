@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
+import ServiceRehearsalSwapsSection from '../components/ServiceRehearsalSwapsSection';
 
 const DEFAULT_SERVICE_TYPES = [
   'Sunday Morning Celebration',
@@ -1100,6 +1101,16 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
                 </View>
               );
             })}
+
+            <ServiceRehearsalSwapsSection
+              serviceId={serviceInfo?.id || service?.id}
+              serviceDate={serviceInfo?.service_date || service?.service_date}
+              slots={lineup}
+              musicians={serviceInfo?.all_musicians || []}
+              user={user}
+              canEdit={canManage}
+              isDark={isDark}
+            />
           </View>
         )}
 

@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   RefreshControl,
+  ScrollView,
 } from 'react-native';
 import api from '../api/client';
 
@@ -21,6 +22,8 @@ const TYPE_LABELS = {
 export default function ApprovalsScreen({ user, isDark }) {
   const [statusFilter, setStatusFilter] = useState('pending');
   const [approvals, setApprovals] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -31,16 +34,36 @@ export default function ApprovalsScreen({ user, isDark }) {
   const loadApprovals = useCallback(async () => {
     if (!isAdmin) return;
     try {
-      const res = await api.getApprovals(statusFilter);
-      setApprovals(res.approvals || []);
-      setPendingCount(res.pendingCount || 0);
+      if (statusFilter === 'audit') {
+        const res = await api.getAuditTrail({ limit: 50 });
+        setAuditLogs(res.logs || []);
+      } else if (statusFilter === 'analytics') {
+        const res = await api.getAnalyticsOverview();
+        setAnalytics(res);
+      } else {
+        const res = await api.getApprovals(statusFilter);
+        setApprovals(res.approvals || []);
+        setPendingCount(res.pendingCount || 0);
+      }
     } catch (err) {
-      Alert.alert('Error', err.message || 'Failed to load approvals');
+      Alert.alert('Error', err.message || 'Failed to load data');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, [statusFilter, isAdmin]);
+
+  const handleUndo = async (logId) => {
+    setBusyId(logId);
+    try {
+      await api.undoAuditAction(logId);
+      await loadApprovals();
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Failed to undo action');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -87,9 +110,17 @@ export default function ApprovalsScreen({ user, isDark }) {
 
   return (
     <View style={[styles.container, { backgroundColor: bg }]}>
-      <View style={[styles.filterRow, { borderBottomColor: borderColor }]}>
-        {['pending', 'approved', 'rejected'].map((tab) => {
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 54 }} contentContainerStyle={[styles.filterRow, { borderBottomColor: borderColor }]}>
+        {['pending', 'approved', 'rejected', 'audit', 'analytics'].map((tab) => {
           const active = statusFilter === tab;
+          const label =
+            tab === 'pending'
+              ? `Pending (${pendingCount})`
+              : tab === 'audit'
+              ? 'Audit & Undo'
+              : tab === 'analytics'
+              ? 'Analytics'
+              : tab.charAt(0).toUpperCase() + tab.slice(1);
           return (
             <TouchableOpacity
               key={tab}
@@ -100,17 +131,58 @@ export default function ApprovalsScreen({ user, isDark }) {
               ]}
             >
               <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                {tab === 'pending' ? `Pending (${pendingCount})` : tab.charAt(0).toUpperCase() + tab.slice(1)}
+                {label}
               </Text>
             </TouchableOpacity>
           );
         })}
-      </View>
+      </ScrollView>
 
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color="#4f46e5" />
         </View>
+      ) : statusFilter === 'audit' ? (
+        <FlatList
+          data={auditLogs}
+          keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={styles.listContent}
+          ListEmptyComponent={<Text style={{ color: subColor, textAlign: 'center', marginTop: 24 }}>No audit events.</Text>}
+          renderItem={({ item }) => (
+            <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
+              <Text style={styles.badge}>{String(item.event_type || 'event').toUpperCase()}</Text>
+              <Text style={[styles.summary, { color: textColor }]}>{item.message}</Text>
+              {!item.undone_at && (
+                <TouchableOpacity
+                  disabled={busyId === item.id}
+                  onPress={() => handleUndo(item.id)}
+                  style={[styles.btn, { backgroundColor: '#d97706', marginTop: 6 }]}
+                >
+                  <Text style={styles.btnText}>Undo Action</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        />
+      ) : statusFilter === 'analytics' ? (
+        <ScrollView contentContainerStyle={styles.listContent}>
+          <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
+            <Text style={[styles.title, { color: textColor }]}>Team Fairness & Burnout</Text>
+            {(analytics?.memberStats || analytics?.members || []).slice(0, 15).map((m, i) => (
+              <Text key={m.id || i} style={[styles.summary, { color: subColor }]}>
+                • {m.name}: {m.served_count ?? m.total_assignments ?? 0} served ({m.confirm_rate ?? m.confirmation_rate ?? '—'}%)
+              </Text>
+            ))}
+          </View>
+          <View style={[styles.card, { backgroundColor: cardBg, borderColor }]}>
+            <Text style={[styles.title, { color: textColor }]}>Top Songs</Text>
+            {(analytics?.topSongs || analytics?.top_songs || []).slice(0, 15).map((s, i) => (
+              <Text key={s.id || i} style={[styles.summary, { color: subColor }]}>
+                • {s.title}: {s.play_count ?? s.count ?? 0}x
+              </Text>
+            ))}
+          </View>
+        </ScrollView>
       ) : (
         <FlatList
           data={approvals}
