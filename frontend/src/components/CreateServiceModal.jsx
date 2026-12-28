@@ -146,6 +146,12 @@ export default function CreateServiceModal({ isOpen, onClose, onServiceCreated }
         deadline_hours_before: parseInt(deadlineHours, 10),
         position_ids: selectedPositionIds,
       });
+      await api.saveServiceTemplate({
+        service_type_name: serviceType,
+        position_ids: selectedPositionIds,
+        default_time: serviceTime,
+        notes,
+      }).catch(() => {});
       onServiceCreated(newService);
       onClose();
     } catch (err) {
@@ -213,6 +219,24 @@ export default function CreateServiceModal({ isOpen, onClose, onServiceCreated }
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                 Service Type
               </label>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.getServiceTemplate(serviceType);
+                    if (res?.template) {
+                      if (res.template.default_time) setServiceTime(res.template.default_time);
+                      if (Array.isArray(res.template.position_ids) && res.template.position_ids.length > 0) {
+                        setSelectedPositionIds(res.template.position_ids);
+                      }
+                      if (res.template.notes) setNotes(res.template.notes);
+                    }
+                  } catch (_) {}
+                }}
+                className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer mr-3"
+              >
+                Load Template
+              </button>
               <button
                 type="button"
                 onClick={() => setShowAddType(!showAddType)}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ShieldCheck, Check, X, RefreshCw, Clock, CheckCircle2, XCircle } from 'lucide-react';
+import { ShieldCheck, Check, X, RefreshCw, Clock, CheckCircle2, XCircle, History, BarChart3 } from 'lucide-react';
 import { api } from '../api';
+import { AuditTrailPanel, AnalyticsOverviewPanel } from './AnalyticsAndAuditPanel';
 
 const ACTION_BADGES = {
   deadline_auto_promote: { label: 'Deadline Promotion', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' },
@@ -112,11 +113,13 @@ export default function ApprovalsInbox() {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 flex-wrap">
         {[
           { id: 'pending', label: `Pending (${pendingCount})`, icon: Clock },
           { id: 'approved', label: 'Approved', icon: CheckCircle2 },
           { id: 'rejected', label: 'Rejected', icon: XCircle },
+          { id: 'audit', label: 'Audit & Undo', icon: History },
+          { id: 'analytics', label: 'Team & Song Analytics', icon: BarChart3 },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = statusFilter === tab.id;
@@ -143,7 +146,11 @@ export default function ApprovalsInbox() {
         </div>
       )}
 
-      {loading ? (
+      {statusFilter === 'audit' ? (
+        <AuditTrailPanel />
+      ) : statusFilter === 'analytics' ? (
+        <AnalyticsOverviewPanel />
+      ) : loading ? (
         <div className="py-12 text-center text-sm text-slate-500">Loading approvals...</div>
       ) : approvals.length === 0 ? (
         <div className="py-12 text-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 text-sm">

@@ -25,6 +25,7 @@ import WorshipLeaderModal from './WorshipLeaderModal';
 import ManualOverrideModal from './ManualOverrideModal';
 import ShareLinkModal from './ShareLinkModal';
 import OrderOfServicePlanner from './OrderOfServicePlanner';
+import ServiceRehearsalAndSwaps from './ServiceRehearsalAndSwaps';
 
 export default function ServiceDetail({ serviceId, onBack, user, onOpenWhatsAppChat }) {
   const userRole = (user?.role || '').toLowerCase();
@@ -449,6 +450,17 @@ export default function ServiceDetail({ serviceId, onBack, user, onOpenWhatsAppC
             ))
           )}
         </div>
+      )}
+
+      {activeSubTab === 'lineup' && (
+        <ServiceRehearsalAndSwaps
+          serviceId={service.id}
+          serviceDate={service.service_date}
+          assignments={assignments}
+          musicians={service.all_musicians || []}
+          user={user}
+          canEdit={canEditServices}
+        />
       )}
 
       {/* Modals */}

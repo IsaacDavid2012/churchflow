@@ -12,10 +12,12 @@ import {
   Layers,
   Link as LinkIcon,
   Copy,
-  ExternalLink
+  ExternalLink,
+  CalendarOff
 } from 'lucide-react';
 import { api } from '../api';
 import { copyToClipboard } from '../utils/clipboard';
+import BlackoutsModal from './BlackoutsModal';
 
 const STATUS_COLORS = {
   staff: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
@@ -59,6 +61,7 @@ export default function PeopleManager({ currentUser }) {
 
   // Modals
   const [isPersonModalOpen, setIsPersonModalOpen] = useState(false);
+  const [blackoutsPerson, setBlackoutsPerson] = useState(null);
   const [editingPerson, setEditingPerson] = useState(null);
   const [newPositionName, setNewPositionName] = useState('');
   const [newPosMinistryId, setNewPosMinistryId] = useState('');
@@ -400,26 +403,35 @@ export default function PeopleManager({ currentUser }) {
                       </div>
                     </div>
 
-                    {!isMember && (
-                      <div className="flex items-center space-x-1">
-                        <button
-                          onClick={() => handleOpenEditPerson(person)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                          title="Edit"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        {isAdmin && (
+                    <div className="flex items-center space-x-1">
+                      <button
+                        onClick={() => setBlackoutsPerson(person)}
+                        className="p-1.5 text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                        title="Blackout Dates"
+                      >
+                        <CalendarOff className="w-3.5 h-3.5" />
+                      </button>
+                      {!isMember && (
+                        <>
                           <button
-                            onClick={() => handleDeletePerson(person)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                            title="Remove Member (Admin only)"
+                            onClick={() => handleOpenEditPerson(person)}
+                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                            title="Edit"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Edit2 className="w-3.5 h-3.5" />
                           </button>
-                        )}
-                      </div>
-                    )}
+                          {isAdmin && (
+                            <button
+                              onClick={() => handleDeletePerson(person)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-rose-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                              title="Remove Member (Admin only)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {/* Contact Info */}
@@ -460,6 +472,10 @@ export default function PeopleManager({ currentUser }) {
             );
           })}
         </div>
+      )}
+
+      {blackoutsPerson && (
+        <BlackoutsModal person={blackoutsPerson} onClose={() => setBlackoutsPerson(null)} />
       )}
 
       {/* Add / Edit Person Modal */}

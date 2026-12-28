@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import PracticeTracksPanel from './PracticeTracksPanel';
 import {
   Music,
   Search,
@@ -1724,7 +1725,13 @@ export default function SongBookManager({ currentUser }) {
                     Loading Chord Sheet...
                   </div>
                 ) : (
-                  renderChordProContent(fullSong?.content || selectedSong?.content, semitones)
+                  <>
+                    {renderChordProContent(fullSong?.content || selectedSong?.content, semitones)}
+                    <PracticeTracksPanel
+                      songId={selectedSong?.id}
+                      canEdit={['admin', 'pastor', 'manager', 'leader'].includes((currentUser?.role || '').toLowerCase())}
+                    />
+                  </>
                 )}
               </div>
             </>
