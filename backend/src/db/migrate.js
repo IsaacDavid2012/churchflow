@@ -212,6 +212,8 @@ async function runMigrations() {
       ALTER TABLE general_chat_messages ADD COLUMN IF NOT EXISTS media_size INTEGER;
       ALTER TABLE general_chat_messages ALTER COLUMN message DROP NOT NULL;
 
+      ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS intent VARCHAR(60);
+
       -- Ensure Feed Posts, Likes, and Comments exist
       CREATE TABLE IF NOT EXISTS feed_posts (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

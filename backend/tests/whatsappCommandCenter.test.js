@@ -223,10 +223,11 @@ DRUMS:
   });
 
   test('4. Duplicate First-Name Disambiguation (Daniel Joshua vs Daniel Raj) & Real-Time Leader Push Updates', async () => {
+    const futureDate = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
     // Isaac pastes "OBS: Daniel" (both Daniel Joshua and Daniel Raj have OBS!) and "SOUND: Daniel" (only Daniel Raj has SOUND!)
     const pasted = `
 SERVICE: Sunday Morning Celebration
-DATE: 2026-12-13
+DATE: ${futureDate}
 TIME: 10:00 AM
 
 SOUND: Daniel
