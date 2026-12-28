@@ -11,6 +11,7 @@ import {
   Platform,
   BackHandler,
   ToastAndroid,
+  AppState,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
@@ -106,10 +107,11 @@ export default function App() {
         const savedUser = await api.init();
         if (savedUser) {
           setUser(savedUser);
-          // Verify session in background without blocking initial render
-          api.getMe().then((res) => {
+          // Proactively refresh expiring token and verify session in background without blocking initial render
+          api.ensureFreshSession().then(() => api.getMe()).then((res) => {
             if (res && res.user) {
               setUser(res.user);
+              api.updateCachedUser(res.user);
             }
           }).catch((err) => {
             if (err && err.message && (err.message.includes('401') || err.message.includes('Unauthorized'))) {
@@ -169,9 +171,16 @@ export default function App() {
       }
     });
 
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && api.refreshToken) {
+        api.ensureFreshSession().catch(() => {});
+      }
+    });
+
     return () => {
       subscription.remove();
       notifSub.remove();
+      appStateSub.remove();
     };
   }, []);
 
@@ -184,7 +193,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    await api.clearTokens();
+    await api.logout();
     setUser(null);
     setSelectedService(null);
     setTabHistory([]);

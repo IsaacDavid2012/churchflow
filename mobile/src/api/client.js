@@ -40,6 +40,44 @@ function buildQueryString(params = {}) {
   return parts.length > 0 ? `?${parts.join('&')}` : '';
 }
 
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64Url(input) {
+  const str = String(input || '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  let output = '';
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < str.length; i++) {
+    const val = BASE64_CHARS.indexOf(str[i]);
+    if (val === -1) continue;
+    buffer = (buffer << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      output += String.fromCharCode((buffer >> bits) & 0xff);
+    }
+  }
+  return output;
+}
+
+function decodeJwtExp(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) return null;
+    const json = decodeBase64Url(parts[1]);
+    const payload = JSON.parse(json);
+    return typeof payload.exp === 'number' ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTokenExpiringSoon(token, bufferSec = 120) {
+  const exp = decodeJwtExp(token);
+  if (!exp) return false;
+  return exp * 1000 <= Date.now() + bufferSec * 1000;
+}
+
 class ApiClient {
   constructor() {
     this.baseUrl = API_BASE_URL;
@@ -115,7 +153,30 @@ class ApiClient {
     } catch (e) {}
   }
 
+  async updateCachedUser(user) {
+    if (!user) return;
+    try {
+      await AsyncStorage.setItem('@churchflow_user', JSON.stringify(user));
+    } catch (e) {
+      console.warn('AsyncStorage updateCachedUser error:', e);
+    }
+  }
+
+  async ensureFreshSession() {
+    if (!this.refreshToken) return false;
+    if (!this.token || isTokenExpiringSoon(this.token, 180)) {
+      const res = await this.tryRefresh();
+      return res === 'ok';
+    }
+    return true;
+  }
+
   async request(endpoint, options = {}) {
+    const isAuthRoute = endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/refresh');
+    if (!isAuthRoute && !options._retry && this.token && this.refreshToken && isTokenExpiringSoon(this.token, 120)) {
+      await this.tryRefresh();
+    }
+
     const headers = {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -135,18 +196,28 @@ class ApiClient {
     });
 
     // Handle token expired (try refresh once)
-    if (response.status === 401 && !endpoint.startsWith('/auth/login') && !options._retry) {
+    if (response.status === 401 && !isAuthRoute && !options._retry) {
       if (this.refreshToken) {
-        const refreshed = await this.tryRefresh();
-        if (refreshed) {
+        const refreshStatus = await this.tryRefresh();
+        if (refreshStatus === 'ok') {
           options._retry = true;
           headers.Authorization = `Bearer ${this.token}`;
           const retryRes = await fetch(url, { ...options, headers });
+          if (retryRes.status === 401) {
+            await this.clearTokens();
+            if (this.onUnauthorized) {
+              this.onUnauthorized();
+            }
+            throw new Error('Unauthorized');
+          }
           if (!retryRes.ok) {
             const err = await retryRes.json().catch(() => ({}));
             throw new Error(err.error || `HTTP ${retryRes.status}`);
           }
           return retryRes.json();
+        }
+        if (refreshStatus === 'network_error') {
+          throw new Error('Network error while refreshing session');
         }
       }
       await this.clearTokens();
@@ -164,6 +235,9 @@ class ApiClient {
   }
 
   async tryRefresh() {
+    if (!this.refreshToken) {
+      return 'unauthorized';
+    }
     if (this.refreshPromise) {
       return this.refreshPromise;
     }
@@ -179,20 +253,42 @@ class ApiClient {
         });
         if (res.ok) {
           const data = await res.json();
-          await this.setTokens(data.token, this.refreshToken);
-          return true;
+          const nextRefresh = data.refreshToken || this.refreshToken;
+          await this.setTokens(data.token, nextRefresh, data.user || null);
+          return 'ok';
         }
+        if (res.status === 401 || res.status === 403 || res.status === 400) {
+          await this.clearTokens();
+          return 'unauthorized';
+        }
+        return 'network_error';
       } catch (e) {
-        console.warn('Token refresh failed:', e);
+        console.warn('Token refresh failed (network):', e);
+        return 'network_error';
       }
-      await this.clearTokens();
-      return false;
     })();
 
     try {
       return await this.refreshPromise;
     } finally {
       this.refreshPromise = null;
+    }
+  }
+
+  async logout() {
+    const refreshToken = this.refreshToken;
+    try {
+      if (refreshToken) {
+        await fetch(`${API_BASE_URL}/auth/logout`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+      }
+    } catch {
+      // Best-effort server revocation
+    } finally {
+      await this.clearTokens();
     }
   }
 
