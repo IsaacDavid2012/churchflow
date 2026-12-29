@@ -1641,10 +1641,14 @@ const ADMIN_MENU_TEXT = [
  * Strictly verify admin Isaac via wa_identities + active users table.
  * Never grants admin based solely on an unlinked phone number.
  */
-async function isIsaacWhatsAppAdmin(dbClient, musician, senderIdentifiers = {}) {
+async function isWhatsAppHubAdminSender(dbClient, musician, senderIdentifiers = {}) {
   const rawJid = String(senderIdentifiers.rawJid || '').trim().toLowerCase();
   const phoneDigits = whatsappService.normalizePhoneDigits(senderIdentifiers.phone || rawJid);
   const musicianId = musician?.id || null;
+  const legacyIsaac = String(process.env.WHATSAPP_HUB_LEGACY_ISAAC || '').toLowerCase() === 'true';
+  const hubAdminClause = legacyIsaac
+    ? `(wi.is_whatsapp_hub_admin = true OR LOWER(u.username) = 'isaac' OR LOWER(u.name) = 'isaac')`
+    : `wi.is_whatsapp_hub_admin = true`;
 
   try {
     const res = await dbClient.query(
@@ -1654,7 +1658,7 @@ async function isIsaacWhatsAppAdmin(dbClient, musician, senderIdentifiers = {}) 
        WHERE wi.verified = true
          AND u.status = 'active'
          AND LOWER(u.role) = 'admin'
-         AND (LOWER(u.username) = 'isaac' OR LOWER(u.name) = 'isaac')
+         AND ${hubAdminClause}
          AND (
            ($1 <> '' AND LOWER(COALESCE(wi.wa_lid, '')) = $1)
            OR ($2 <> '' AND COALESCE(wi.phone_e164, '') = $2)
@@ -1668,6 +1672,8 @@ async function isIsaacWhatsAppAdmin(dbClient, musician, senderIdentifiers = {}) 
     return false;
   }
 }
+
+const isIsaacWhatsAppAdmin = isWhatsAppHubAdminSender;
 
 /**
  * Classify free-text replies to a pending RSVP/rehearsal/swap prompt.
@@ -1849,6 +1855,7 @@ module.exports = {
   VOLUNTEER_MENU_TEXT,
   ADMIN_MENU_TEXT,
   getLeaderPrivilege,
+  isWhatsAppHubAdminSender,
   isIsaacWhatsAppAdmin,
   getLeaderSession,
   saveLeaderSession,

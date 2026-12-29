@@ -14,14 +14,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
 
-export function isIsaacAdmin(user) {
+export function isWhatsAppHubAdmin(user) {
   if (!user) return false;
   const role = String(user.role || '').toLowerCase();
-  if (role !== 'admin') return false;
-  const username = String(user.username || '').trim().toLowerCase();
-  const name = String(user.name || '').trim().toLowerCase();
-  return username === 'isaac' || name === 'isaac';
+  return role === 'admin' && user.is_whatsapp_hub_admin === true;
 }
+
+export const isIsaacAdmin = isWhatsAppHubAdmin;
 
 export default function WhatsAppHubScreen({ user, isDark }) {
   const [gatewayStatus, setGatewayStatus] = useState({ ready: false });
@@ -33,7 +32,7 @@ export default function WhatsAppHubScreen({ user, isDark }) {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
 
-  const authorized = isIsaacAdmin(user);
+  const authorized = isWhatsAppHubAdmin(user);
 
   const colors = {
     bg: isDark ? '#090d16' : '#f8fafc',

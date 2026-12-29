@@ -30,7 +30,7 @@ import MinistriesScreen from './src/screens/MinistriesScreen';
 import SongBookScreen from './src/screens/SongBookScreen';
 import ChurchScreen from './src/screens/ChurchScreen';
 import PublicConfirmScreen from './src/screens/PublicConfirmScreen';
-import WhatsAppHubScreen, { isIsaacAdmin } from './src/screens/WhatsAppHubScreen';
+import WhatsAppHubScreen, { isWhatsAppHubAdmin } from './src/screens/WhatsAppHubScreen';
 import ApprovalsScreen from './src/screens/ApprovalsScreen';
 import ErrorBoundary from './src/components/ErrorBoundary';
 
@@ -231,7 +231,7 @@ export default function App() {
   ];
 
   const isMoreTabActive = ['people', 'positions', 'church', 'whatsapp', 'approvals'].includes(activeTab);
-  const showIsaacWhatsApp = isIsaacAdmin(user);
+  const showIsaacWhatsApp = isWhatsAppHubAdmin(user);
   const isAdminUser = String(user?.role || '').toLowerCase() === 'admin';
 
   if (loading) {

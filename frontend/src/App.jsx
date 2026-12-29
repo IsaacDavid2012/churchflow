@@ -4,7 +4,7 @@ import Navbar from './components/Navbar';
 import LoginModal from './components/LoginModal';
 import ServiceList from './components/ServiceList';
 import CreateServiceModal from './components/CreateServiceModal';
-import { isIsaacAdmin } from './components/WhatsAppHub';
+import { isWhatsAppHubAdmin } from './components/WhatsAppHub';
 import ErrorBoundary from './components/ErrorBoundary';
 
 const ServiceDetail = lazy(() => import('./components/ServiceDetail'));
@@ -175,7 +175,7 @@ export default function App() {
   };
 
   const isNativeApp = platform === 'ios' || platform === 'android';
-  const canAccessWhatsAppHub = isIsaacAdmin(user);
+  const canAccessWhatsAppHub = isWhatsAppHubAdmin(user);
 
   return (
     <div className={`min-h-screen bg-[#fafafa] dark:bg-slate-950 text-zinc-950 dark:text-white flex flex-col ${platform === 'web' ? 'lg:flex-row' : ''} font-sans`}>

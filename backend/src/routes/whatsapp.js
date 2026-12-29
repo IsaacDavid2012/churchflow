@@ -11,28 +11,57 @@ const whatsappCommandService = require('../services/whatsappCommandService');
 const { isValidCalendarDate } = require('../validation');
 const { WA_INTERNAL_TOKEN, timingSafeBearerMatch } = require('../config/env');
 
-/**
- * Check if a user is strictly Admin user "Isaac"
- */
-function isIsaacAdmin(user) {
+function isLegacyIsaacFallbackEnabled() {
+  return String(process.env.WHATSAPP_HUB_LEGACY_ISAAC || '').toLowerCase() === 'true';
+}
+
+function isLegacyIsaacAdmin(user) {
   if (!user) return false;
-  const role = String(user.role || '').toLowerCase();
-  if (role !== 'admin') return false;
+  if (String(user.role || '').toLowerCase() !== 'admin') return false;
   const username = String(user.username || '').trim().toLowerCase();
   const name = String(user.name || '').trim().toLowerCase();
   return username === 'isaac' || name === 'isaac';
 }
 
 /**
- * Middleware: Strictly allow ONLY Admin user "Isaac"
+ * Check if a user is an authorized WhatsApp Hub administrator via wa_identities.is_whatsapp_hub_admin.
+ * Temporary legacy username fallback is gated behind WHATSAPP_HUB_LEGACY_ISAAC=true (default off).
  */
-function requireIsaacAdmin(req, res, next) {
+async function isWhatsAppHubAdmin(user, dbClient = defaultDb) {
+  if (!user) return false;
+  const role = String(user.role || '').toLowerCase();
+  if (role !== 'admin') return false;
+  if (user.is_whatsapp_hub_admin === true) return true;
+
+  if (user.id && dbClient) {
+    try {
+      const res = await dbClient.query(
+        `SELECT 1 FROM wa_identities
+         WHERE user_id = $1 AND verified = true AND is_whatsapp_hub_admin = true
+         LIMIT 1`,
+        [user.id]
+      );
+      if (res.rows.length > 0) return true;
+    } catch (_) {}
+  }
+
+  if (isLegacyIsaacFallbackEnabled() && isLegacyIsaacAdmin(user)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Middleware: Allow only authorized WhatsApp Hub administrators.
+ */
+async function requireWhatsAppHubAdmin(req, res, next) {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized: Authentication required' });
   }
-  if (!isIsaacAdmin(req.user)) {
+  const allowed = await isWhatsAppHubAdmin(req.user, defaultDb);
+  if (!allowed) {
     return res.status(403).json({
-      error: 'Forbidden: The In-App WhatsApp Messenger Hub is restricted exclusively to Admin user Isaac.',
+      error: 'Forbidden: The In-App WhatsApp Messenger Hub is restricted to authorized WhatsApp Hub administrators.',
     });
   }
   next();
@@ -267,16 +296,16 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     return { handled: true, direction: 'outbound', message: saved };
   }
 
-  // 1. Check if sender is strictly Admin Isaac (verified via wa_identities + active users.role='admin')
-  const isIsaacAdminSender =
+  // 1. Check if sender is an authorized WhatsApp Hub admin (verified via wa_identities.is_whatsapp_hub_admin + active users.role='admin')
+  const isHubAdminSender =
     musician && !is_group
-      ? await whatsappCommandService.isIsaacWhatsAppAdmin(dbClient, musician, { rawJid: targetJid, phone })
+      ? await whatsappCommandService.isWhatsAppHubAdminSender(dbClient, musician, { rawJid: targetJid, phone })
       : false;
 
   let leaderPrivilege = { isAuthorized: false, roleTitle: null };
   let leaderSession = { step: 'idle', state: {} };
   if (musician && !is_group) {
-    if (isIsaacAdminSender) {
+    if (isHubAdminSender) {
       leaderPrivilege = { isAuthorized: true, roleTitle: 'Admin' };
     } else {
       leaderPrivilege = await whatsappCommandService.getLeaderPrivilege(dbClient, musician);
@@ -314,7 +343,7 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
   const isRsvpYes = rsvpClassification.intent === 'yes';
   const isRsvpNo = rsvpClassification.intent === 'no';
   const isCmdInput =
-    (isIsaacAdminSender || leaderPrivilege.isAuthorized) &&
+    (isHubAdminSender || leaderPrivilege.isAuthorized) &&
     whatsappCommandService.isCommandCenterInput(trimmedBody, leaderSession.step);
 
   // Determine message type before logging
@@ -356,8 +385,8 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
   }
 
   // PRIORITY 1: Admin / Leader Command Center
-  if (musician && !is_group && (isIsaacAdminSender || leaderPrivilege.isAuthorized) && isCmdInput) {
-    if (isIsaacAdminSender && ['menu', 'help', 'start', 'hi', 'hello', 'hey'].includes(trimmedBody.toLowerCase()) && leaderSession.step === 'idle') {
+  if (musician && !is_group && (isHubAdminSender || leaderPrivilege.isAuthorized) && isCmdInput) {
+    if (isHubAdminSender && ['menu', 'help', 'start', 'hi', 'hello', 'hey'].includes(trimmedBody.toLowerCase()) && leaderSession.step === 'idle') {
       return {
         handled: true,
         isCommandCenter: true,
@@ -387,7 +416,7 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
 
     // A) Admin APPROVE / REJECT via WhatsApp (strictly admin Isaac via wa_identities)
     if (upper === 'APPROVE' || upper === 'REJECT') {
-      if (!isIsaacAdminSender) {
+      if (!isHubAdminSender) {
         await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'admin_refused');
         return {
           handled: true,
@@ -523,7 +552,7 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
     // F) Admin-only CANCEL ROLE <role name>
     const cancelRoleMatch = trimmedBody.match(/^cancel\s+role\s+(.+)$/i);
     if (cancelRoleMatch) {
-      if (!isIsaacAdminSender) {
+      if (!isHubAdminSender) {
         await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'admin_refused');
         return {
           handled: true,
@@ -801,7 +830,7 @@ async function processInboundWhatsAppWebhook(dbClient, payload) {
 
   // Unmatched fallback: log intent = 'unmatched' and reply with short help menu (never silent)
   await whatsappService.markWhatsAppMessageIntent(dbClient, savedInbound?.id, 'unmatched');
-  const fallbackMenu = isIsaacAdminSender
+  const fallbackMenu = isHubAdminSender
     ? whatsappCommandService.ADMIN_MENU_TEXT
     : whatsappCommandService.VOLUNTEER_MENU_TEXT;
   return {
@@ -832,7 +861,7 @@ router.post('/webhook', verifyGatewayToken, async (req, res) => {
 // ============================================================================
 
 // GET /api/whatsapp/status - Check gateway connection & QR code (Isaac Admin Only)
-router.get('/status', authMiddleware, requireIsaacAdmin, async (req, res) => {
+router.get('/status', authMiddleware, requireWhatsAppHubAdmin, async (req, res) => {
   try {
     const status = await whatsappService.getGatewayStatus();
     res.json(status);
@@ -842,7 +871,7 @@ router.get('/status', authMiddleware, requireIsaacAdmin, async (req, res) => {
 });
 
 // GET /api/whatsapp/conversations - Get merged WhatsApp conversations + Church Directory members (Isaac Admin Only)
-router.get('/conversations', authMiddleware, requireIsaacAdmin, async (req, res) => {
+router.get('/conversations', authMiddleware, requireWhatsAppHubAdmin, async (req, res) => {
   try {
     await whatsappService.ensureWhatsAppTable(defaultDb);
 
@@ -1016,7 +1045,7 @@ router.get('/conversations', authMiddleware, requireIsaacAdmin, async (req, res)
 });
 
 // GET /api/whatsapp/conversations/:jid/messages - Fetch merged chat thread (Isaac Admin Only)
-router.get('/conversations/:jid/messages', authMiddleware, requireIsaacAdmin, async (req, res) => {
+router.get('/conversations/:jid/messages', authMiddleware, requireWhatsAppHubAdmin, async (req, res) => {
   try {
     await whatsappService.ensureWhatsAppTable(defaultDb);
     const rawJid = decodeURIComponent(req.params.jid || '');
@@ -1108,7 +1137,7 @@ router.get('/conversations/:jid/messages', authMiddleware, requireIsaacAdmin, as
 });
 
 // POST /api/whatsapp/send - Send direct WhatsApp message from Isaac's In-App WhatsApp Hub
-router.post('/send', authMiddleware, requireIsaacAdmin, async (req, res) => {
+router.post('/send', authMiddleware, requireWhatsAppHubAdmin, async (req, res) => {
   const { to, musician_id, text, service_id, position_id, message_type = 'chat' } = req.body || {};
 
   if (!text || !String(text).trim()) {
@@ -1162,8 +1191,10 @@ router.post('/send', authMiddleware, requireIsaacAdmin, async (req, res) => {
 });
 
 module.exports = router;
-module.exports.isIsaacAdmin = isIsaacAdmin;
-module.exports.requireIsaacAdmin = requireIsaacAdmin;
+module.exports.isWhatsAppHubAdmin = isWhatsAppHubAdmin;
+module.exports.requireWhatsAppHubAdmin = requireWhatsAppHubAdmin;
+module.exports.isIsaacAdmin = isWhatsAppHubAdmin;
+module.exports.requireIsaacAdmin = requireWhatsAppHubAdmin;
 module.exports.matchMusicianByPhone = matchMusicianByPhone;
 module.exports.findTargetAssignmentForReply = findTargetAssignmentForReply;
 module.exports.processInboundWhatsAppWebhook = processInboundWhatsAppWebhook;

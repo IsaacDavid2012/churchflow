@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { isIsaacAdmin } from './WhatsAppHub';
+import { isWhatsAppHubAdmin } from './WhatsAppHub';
 
 export default function Navbar({
   currentTab,
@@ -32,7 +32,7 @@ export default function Navbar({
   onLogout,
 }) {
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const showIsaacWhatsApp = isIsaacAdmin(user);
+  const showIsaacWhatsApp = isWhatsAppHubAdmin(user);
 
   const mainTabs = [
     { id: 'home', label: 'Feed', fullLabel: 'Overview & Feed', icon: Home },

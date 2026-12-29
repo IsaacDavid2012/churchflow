@@ -77,6 +77,25 @@ async function revokeUserSessions(userId) {
   );
 }
 
+async function resolveWhatsAppHubAdminFlag(user) {
+  if (!user || String(user.role || '').toLowerCase() !== 'admin') return false;
+  try {
+    const res = await db.query(
+      `SELECT 1 FROM wa_identities
+       WHERE user_id = $1 AND verified = true AND is_whatsapp_hub_admin = true
+       LIMIT 1`,
+      [user.id]
+    );
+    if (res.rows.length > 0) return true;
+  } catch (_) {}
+  if (String(process.env.WHATSAPP_HUB_LEGACY_ISAAC || '').toLowerCase() === 'true') {
+    const username = String(user.username || '').trim().toLowerCase();
+    const name = String(user.name || '').trim().toLowerCase();
+    return username === 'isaac' || name === 'isaac';
+  }
+  return false;
+}
+
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   const { username, email, password } = req.body;
@@ -161,6 +180,7 @@ router.post('/login', async (req, res) => {
 
     const { token, refreshToken } = await issueSessionTokens(user);
     setRefreshCookie(res, refreshToken, req);
+    const is_whatsapp_hub_admin = await resolveWhatsAppHubAdminFlag(user);
 
     res.json({
       token,
@@ -173,6 +193,7 @@ router.post('/login', async (req, res) => {
         name: user.name,
         status: user.status,
         force_password_reset: user.force_password_reset,
+        is_whatsapp_hub_admin,
       },
     });
   } catch (err) {
@@ -295,7 +316,9 @@ router.get('/me', authMiddleware, async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'User not found' });
     }
-    res.json({ user: result.rows[0] });
+    const meUser = result.rows[0];
+    const is_whatsapp_hub_admin = await resolveWhatsAppHubAdminFlag(meUser);
+    res.json({ user: { ...meUser, is_whatsapp_hub_admin } });
   } catch (err) {
     console.error('Auth check error:', err);
     res.status(500).json({ error: 'Internal server error' });

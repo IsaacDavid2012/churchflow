@@ -165,9 +165,9 @@ test('ServeSync WhatsApp: YES/NO, free-text pending match, clarification, unmatc
     [adminMusId, adminUserId, volMusId, volUserId]
   );
   await db.query(
-    `INSERT INTO wa_identities (id, user_id, musician_id, phone_e164, verified) VALUES
-     ('88888888-8888-4888-8888-888888888881', $1, $2, '60176001484', true),
-     ('88888888-8888-4888-8888-888888888882', $3, $4, '60123456789', true)`,
+    `INSERT INTO wa_identities (id, user_id, musician_id, phone_e164, is_whatsapp_hub_admin, verified) VALUES
+     ('88888888-8888-4888-8888-888888888881', $1, $2, '60176001484', true, true),
+     ('88888888-8888-4888-8888-888888888882', $3, $4, '60123456789', false, true)`,
     [adminUserId, adminMusId, volUserId, volMusId]
   );
   await db.query(`INSERT INTO positions_template (id, name, sort_order) VALUES ($1, 'Keys', 1)`, [posId]);
@@ -234,7 +234,7 @@ test('ServeSync WhatsApp: YES/NO, free-text pending match, clarification, unmatc
   assert.equal(rRefused.adminRefused, true);
   assert.equal(rRefused.autoReply, 'That command is for admins only.');
 
-  // 7. Admin Isaac gets full admin menu
+  // 7. Flagged WhatsApp Hub Admin gets full admin menu via webhook
   const rAdminMenu = await processInboundWhatsAppWebhook(db, {
     wa_message_id: 'wa_test_7',
     chat_jid: '60176001484@c.us',
@@ -243,4 +243,30 @@ test('ServeSync WhatsApp: YES/NO, free-text pending match, clarification, unmatc
   });
   assert.equal(rAdminMenu.autoReply, ADMIN_MENU_TEXT);
   assert.ok(rAdminMenu.autoReply.length < 1000);
+
+  // 8. Unflagged admin (is_whatsapp_hub_admin = false) is NOT treated as hub admin for APPROVE
+  const unflaggedAdminUserId = '99999999-9999-4999-8999-999999999991';
+  const unflaggedAdminMusId = '99999999-9999-4999-8999-999999999992';
+  await db.query(
+    `INSERT INTO users (id, username, password_hash, role, name, status)
+     VALUES ($1, 'otheradmin', 'hash', 'admin', 'Other Admin', 'active')`,
+    [unflaggedAdminUserId]
+  );
+  await db.query(
+    `INSERT INTO musicians (id, user_id, name, phone, role, status, active)
+     VALUES ($1, $2, 'Other Admin', '60198887777', 'admin', 'leader', true)`,
+    [unflaggedAdminMusId, unflaggedAdminUserId]
+  );
+  await db.query(
+    `INSERT INTO wa_identities (id, user_id, musician_id, phone_e164, is_whatsapp_hub_admin, verified)
+     VALUES ('88888888-8888-4888-8888-888888888883', $1, $2, '60198887777', false, true)`,
+    [unflaggedAdminUserId, unflaggedAdminMusId]
+  );
+  const rUnflaggedApprove = await processInboundWhatsAppWebhook(db, {
+    wa_message_id: 'wa_test_8',
+    chat_jid: '60198887777@c.us',
+    phone: '60198887777',
+    body: 'APPROVE',
+  });
+  assert.equal(rUnflaggedApprove.adminRefused, true);
 });

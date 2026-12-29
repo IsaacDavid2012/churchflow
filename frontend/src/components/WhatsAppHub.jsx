@@ -18,14 +18,13 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 
-export function isIsaacAdmin(user) {
+export function isWhatsAppHubAdmin(user) {
   if (!user) return false;
   const role = String(user.role || '').toLowerCase();
-  if (role !== 'admin') return false;
-  const username = String(user.username || '').trim().toLowerCase();
-  const name = String(user.name || '').trim().toLowerCase();
-  return username === 'isaac' || name === 'isaac';
+  return role === 'admin' && user.is_whatsapp_hub_admin === true;
 }
+
+export const isIsaacAdmin = isWhatsAppHubAdmin;
 
 export default function WhatsAppHub({ currentUser, services = [], initialContact = null }) {
   const [gatewayStatus, setGatewayStatus] = useState({ ready: false, account: null, qr_image: null });
@@ -42,7 +41,7 @@ export default function WhatsAppHub({ currentUser, services = [], initialContact
   const [showQrModal, setShowQrModal] = useState(false);
 
   const messagesEndRef = useRef(null);
-  const authorized = isIsaacAdmin(currentUser);
+  const authorized = isWhatsAppHubAdmin(currentUser);
 
   useEffect(() => {
     if (!authorized) return;

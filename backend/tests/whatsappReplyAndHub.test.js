@@ -7,8 +7,8 @@ const { v4: uuidv4 } = require('uuid');
 
 const whatsappService = require('../src/services/whatsappService');
 const {
-  isIsaacAdmin,
-  requireIsaacAdmin,
+  isWhatsAppHubAdmin,
+  requireWhatsAppHubAdmin,
   matchMusicianByPhone,
   processInboundWhatsAppWebhook,
 } = require('../src/routes/whatsapp');
@@ -311,36 +311,90 @@ describe('WhatsApp YES/NO Reply Confirmation, Single-Person Notify & Isaac-Only 
     assert.strictEqual(sentMessages[0].text.includes('Person One'), false);
   });
 
-  test('5. Strict Isaac-Only Admin RBAC blocks all other users (including other admins and pastors)', () => {
-    assert.strictEqual(isIsaacAdmin({ username: 'Isaac', name: 'Isaac', role: 'admin' }), true);
-    assert.strictEqual(isIsaacAdmin({ username: 'isaac', name: 'Pastor Isaac', role: 'admin' }), true);
+  test('5. WhatsApp Hub Admin RBAC enforces wa_identities.is_whatsapp_hub_admin flag (with legacy env fallback off by default)', async () => {
+    const prevLegacy = process.env.WHATSAPP_HUB_LEGACY_ISAAC;
+    delete process.env.WHATSAPP_HUB_LEGACY_ISAAC;
 
-    // Other admins or non-admin Isaac must be rejected
-    assert.strictEqual(isIsaacAdmin({ username: 'david', name: 'David Admin', role: 'admin' }), false);
-    assert.strictEqual(isIsaacAdmin({ username: 'Isaac', name: 'Isaac', role: 'pastor' }), false);
-    assert.strictEqual(isIsaacAdmin({ username: 'leader1', name: 'John Leader', role: 'leader' }), false);
-    assert.strictEqual(isIsaacAdmin({ username: 'member1', name: 'Grace', role: 'volunteer' }), false);
+    try {
+      // Seed flagged admin, unflagged admin, and non-admin user in wa_identities
+      const flaggedAdmin = (
+        await dbClient.query(
+          `INSERT INTO users (username, password_hash, role, name, status)
+           VALUES ('hubadmin', 'hash', 'admin', 'Hub Admin', 'active') RETURNING *`
+        )
+      ).rows[0];
+      await dbClient.query(
+        `INSERT INTO wa_identities (user_id, phone_e164, is_whatsapp_hub_admin, verified)
+         VALUES ($1, '60120001111', true, true)`,
+        [flaggedAdmin.id]
+      );
 
-    // Verify middleware response
-    let statusSet = null;
-    let jsonBody = null;
-    const mockRes = {
-      status(code) {
-        statusSet = code;
-        return this;
-      },
-      json(payload) {
-        jsonBody = payload;
-        return this;
-      },
-    };
+      const unflaggedAdmin = (
+        await dbClient.query(
+          `INSERT INTO users (username, password_hash, role, name, status)
+           VALUES ('david', 'hash', 'admin', 'David Admin', 'active') RETURNING *`
+        )
+      ).rows[0];
+      await dbClient.query(
+        `INSERT INTO wa_identities (user_id, phone_e164, is_whatsapp_hub_admin, verified)
+         VALUES ($1, '60120002222', false, true)`,
+        [unflaggedAdmin.id]
+      );
 
-    let nextCalled = false;
-    requireIsaacAdmin({ user: { username: 'otheradmin', role: 'admin' } }, mockRes, () => {
-      nextCalled = true;
-    });
-    assert.strictEqual(nextCalled, false);
-    assert.strictEqual(statusSet, 403);
-    assert.ok(jsonBody.error.includes('Isaac'));
+      const unflaggedPastor = (
+        await dbClient.query(
+          `INSERT INTO users (username, password_hash, role, name, status)
+           VALUES ('pastor1', 'hash', 'pastor', 'Pastor One', 'active') RETURNING *`
+        )
+      ).rows[0];
+
+      // Flagged admin allowed (via DB flag and via hydrated payload flag)
+      assert.strictEqual(await isWhatsAppHubAdmin(flaggedAdmin, dbClient), true);
+      assert.strictEqual(await isWhatsAppHubAdmin({ id: flaggedAdmin.id, role: 'admin', is_whatsapp_hub_admin: true }, dbClient), true);
+
+      // Unflagged admin and non-admin users rejected
+      assert.strictEqual(await isWhatsAppHubAdmin(unflaggedAdmin, dbClient), false);
+      assert.strictEqual(await isWhatsAppHubAdmin(unflaggedPastor, dbClient), false);
+      assert.strictEqual(await isWhatsAppHubAdmin({ username: 'isaac', name: 'Isaac', role: 'admin' }, dbClient), false);
+      assert.strictEqual(await isWhatsAppHubAdmin({ username: 'leader1', name: 'John Leader', role: 'leader' }, dbClient), false);
+      assert.strictEqual(await isWhatsAppHubAdmin({ username: 'member1', name: 'Grace', role: 'volunteer' }, dbClient), false);
+
+      // Legacy fallback works only when WHATSAPP_HUB_LEGACY_ISAAC=true
+      process.env.WHATSAPP_HUB_LEGACY_ISAAC = 'true';
+      assert.strictEqual(await isWhatsAppHubAdmin({ username: 'isaac', name: 'Isaac', role: 'admin' }, dbClient), true);
+      delete process.env.WHATSAPP_HUB_LEGACY_ISAAC;
+
+      // Verify middleware blocks unflagged admin with updated message
+      let statusSet = null;
+      let jsonBody = null;
+      const mockRes = {
+        status(code) {
+          statusSet = code;
+          return this;
+        },
+        json(payload) {
+          jsonBody = payload;
+          return this;
+        },
+      };
+
+      let nextCalled = false;
+      await requireWhatsAppHubAdmin({ user: { username: 'otheradmin', role: 'admin' } }, mockRes, () => {
+        nextCalled = true;
+      });
+      assert.strictEqual(nextCalled, false);
+      assert.strictEqual(statusSet, 403);
+      assert.ok(jsonBody.error.includes('WhatsApp Hub administrators'));
+
+      // Verify middleware allows flagged admin
+      let allowedNext = false;
+      await requireWhatsAppHubAdmin({ user: { id: flaggedAdmin.id, role: 'admin', is_whatsapp_hub_admin: true } }, mockRes, () => {
+        allowedNext = true;
+      });
+      assert.strictEqual(allowedNext, true);
+    } finally {
+      if (prevLegacy === undefined) delete process.env.WHATSAPP_HUB_LEGACY_ISAAC;
+      else process.env.WHATSAPP_HUB_LEGACY_ISAAC = prevLegacy;
+    }
   });
 });
