@@ -8,8 +8,8 @@ const { z, uuidSchema, blackoutBodySchema, validate } = require('../validation')
 
 router.use(authMiddleware);
 
-// GET /api/musicians/households - List all households with family members
-router.get('/households', async (req, res) => {
+// GET /api/musicians/households - List all households with family members (Admin, Pastor, Manager, Leader only)
+router.get('/households', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
   try {
     const householdsRes = await db.query(`
       SELECT 
@@ -171,8 +171,18 @@ router.get('/:id', async (req, res) => {
       [id]
     );
 
+    const rawMusician = musicianRes.rows[0];
+    const serializedMusician = serializeMusician(rawMusician, req.user);
+    const viewerRole = normalizeRole(req.user?.role);
+    const isOwnRecord = Boolean(
+      req.user?.id && rawMusician.user_id && String(req.user.id) === String(rawMusician.user_id)
+    );
+    if (isOwnRecord || hasRole(viewerRole, [ROLES.ADMIN, ROLES.PASTOR])) {
+      serializedMusician.household_address = rawMusician.household_address;
+    }
+
     res.json({
-      musician: musicianRes.rows[0],
+      musician: serializedMusician,
       history: historyRes.rows,
     });
   } catch (err) {

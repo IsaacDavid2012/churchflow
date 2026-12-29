@@ -182,4 +182,61 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     assert.strictEqual(otherAsAdmin.address, '999 Secret Rd');
     assert.strictEqual(otherAsAdmin.notes, 'Private pastoral note');
   });
+
+  test('B1: GET /api/musicians/:id redacts PII by role & GET /api/musicians/households blocks members', async () => {
+    const hh = (
+      await memPool.query(
+        `INSERT INTO households (name, primary_phone, address) VALUES ('Secret Family', '+60120001111', '88 Private Lane') RETURNING id`
+      )
+    ).rows[0];
+    await memPool.query('UPDATE musicians SET household_id = $1 WHERE id IN ($2, $3)', [hh.id, m1Id, m2Id]);
+
+    // Member viewing another person: no phone/email/address/birthday/notes/household_address
+    const otherAsMember = await req(`/api/musicians/${m2Id}`, 'member');
+    assert.strictEqual(otherAsMember.status, 200);
+    assert.strictEqual(otherAsMember.body.musician.phone, undefined);
+    assert.strictEqual(otherAsMember.body.musician.email, undefined);
+    assert.strictEqual(otherAsMember.body.musician.address, undefined);
+    assert.strictEqual(otherAsMember.body.musician.birthday, undefined);
+    assert.strictEqual(otherAsMember.body.musician.notes, undefined);
+    assert.strictEqual(otherAsMember.body.musician.household_address, undefined);
+
+    // Member viewing own record: keeps own fields + household_address
+    const ownAsMember = await req(`/api/musicians/${m1Id}`, 'member');
+    assert.strictEqual(ownAsMember.status, 200);
+    assert.strictEqual(ownAsMember.body.musician.phone, '+60121111111');
+    assert.strictEqual(ownAsMember.body.musician.email, 'own@test.local');
+    assert.strictEqual(ownAsMember.body.musician.address, '123 Own St');
+    assert.strictEqual(ownAsMember.body.musician.household_address, '88 Private Lane');
+
+    // Admin viewing another person: sees everything including household_address
+    const otherAsAdmin = await req(`/api/musicians/${m2Id}`, 'admin');
+    assert.strictEqual(otherAsAdmin.status, 200);
+    assert.strictEqual(otherAsAdmin.body.musician.phone, '+60129999999');
+    assert.strictEqual(otherAsAdmin.body.musician.email, 'other@test.local');
+    assert.strictEqual(otherAsAdmin.body.musician.address, '999 Secret Rd');
+    assert.strictEqual(otherAsAdmin.body.musician.notes, 'Private pastoral note');
+    assert.strictEqual(otherAsAdmin.body.musician.household_address, '88 Private Lane');
+
+    // Households endpoint: member gets 403, leader and admin pass role guard (200)
+    const hhMember = await req('/api/musicians/households', 'member');
+    assert.strictEqual(hhMember.status, 403);
+
+    // pg-mem does not support json_build_object + h.* GROUP BY, so stub that query to verify leader/admin pass requireRole
+    const origDbQuery = db.query;
+    db.query = (text, params) => {
+      if (typeof text === 'string' && text.includes('FROM households h') && text.includes('json_build_object')) {
+        return Promise.resolve({ rows: [{ id: hh.id, name: 'Secret Family', members: [] }] });
+      }
+      return origDbQuery(text, params);
+    };
+    try {
+      const hhLeader = await req('/api/musicians/households', 'leader');
+      assert.strictEqual(hhLeader.status, 200);
+      const hhAdmin = await req('/api/musicians/households', 'admin');
+      assert.strictEqual(hhAdmin.status, 200);
+    } finally {
+      db.query = origDbQuery;
+    }
+  });
 });
