@@ -7,7 +7,8 @@ const { approveAction, approveAllPending, proposeApproval } = require('../src/se
 const { createSwapRequest, respondToSwapRequest } = require('../src/services/swapService');
 const { undoAuditAction } = require('../src/services/auditService');
 const { autoShuffleService } = require('../src/services/shuffleService');
-const { runDeadlineCheckJob } = require('../src/services/cronService');
+const { runDeadlineCheckJob, withAdvisoryJobLock } = require('../src/services/cronService');
+const { withTransaction } = require('../src/db/tx');
 
 const RUN_REAL_PG = process.env.REAL_PG_HOST || process.env.DB_HOST === '127.0.0.1';
 
@@ -148,5 +149,70 @@ describe('F-02: Real PostgreSQL 16 Concurrency, Locking & Rollback Tests', { ski
 
     const [cron1, cron2] = await Promise.all([runDeadlineCheckJob(pool), runDeadlineCheckJob(pool)]);
     assert.ok(Array.isArray(cron1) && Array.isArray(cron2));
+  });
+
+  test('F1: withTransaction on getClient()-only db wrapper rolls back fully and returns connection to pool', async () => {
+    // Mimics backend/src/config/db.js wrapper (has query, getClient, pool; NO .connect)
+    const dbWrapper = {
+      query: (text, params) => pool.query(text, params),
+      getClient: () => pool.connect(),
+      pool,
+    };
+    const token = `f1_rb_${uuidv4().slice(0, 8)}`;
+
+    await assert.rejects(
+      () =>
+        withTransaction(dbWrapper, async (tx) => {
+          await tx.query(
+            "INSERT INTO services (service_date, token, status) VALUES ('2028-06-01', $1, 'draft')",
+            [token]
+          );
+          throw new Error('Intentional F1 rollback failure');
+        }),
+      /Intentional F1 rollback failure/
+    );
+
+    // Inserted row must be completely rolled back
+    const rowCheck = await pool.query('SELECT id FROM services WHERE token = $1', [token]);
+    assert.strictEqual(rowCheck.rows.length, 0, 'Row inserted before error must be rolled back');
+
+    // All checked-out connections must be returned to the pool (zero active/waiting leaked clients)
+    assert.strictEqual(pool.waitingCount, 0);
+    assert.strictEqual(pool.totalCount - pool.idleCount, 0, 'Dedicated transaction client must be released back to pool');
+  });
+
+  test('F1: withAdvisoryJobLock on getClient()-only db wrapper blocks concurrent caller and releases lock after error', async () => {
+    const dbWrapper = {
+      query: (text, params) => pool.query(text, params),
+      getClient: () => pool.connect(),
+      pool,
+    };
+    const lockKey = `f1:test_lock:${uuidv4()}`;
+
+    let concurrentRan = false;
+    await assert.rejects(
+      () =>
+        withAdvisoryJobLock(dbWrapper, lockKey, async () => {
+          // While lock is held, a concurrent caller must NOT execute its callback
+          const concurrentRes = await withAdvisoryJobLock(dbWrapper, lockKey, async () => {
+            concurrentRan = true;
+            return ['should_not_run'];
+          });
+          assert.deepStrictEqual(concurrentRes, [], 'Concurrent advisory lock acquisition must be skipped');
+          throw new Error('Intentional cron error');
+        }),
+      /Intentional cron error/
+    );
+    assert.strictEqual(concurrentRan, false);
+
+    // After the error, the lock must be unlocked and the client released so a new caller succeeds immediately
+    let secondRan = false;
+    const secondRes = await withAdvisoryJobLock(dbWrapper, lockKey, async () => {
+      secondRan = true;
+      return ['acquired_after_error'];
+    });
+    assert.strictEqual(secondRan, true, 'Advisory lock must be released after error');
+    assert.deepStrictEqual(secondRes, ['acquired_after_error']);
+    assert.strictEqual(pool.totalCount - pool.idleCount, 0, 'Lock connection must be released back to pool');
   });
 });

@@ -1,3 +1,11 @@
+function checkoutDedicatedClient(dbClient) {
+  if (!dbClient) return null;
+  if (typeof dbClient.connect === 'function') return dbClient.connect();
+  if (typeof dbClient.getClient === 'function') return dbClient.getClient();
+  if (dbClient.pool && typeof dbClient.pool.connect === 'function') return dbClient.pool.connect();
+  return null;
+}
+
 /**
  * Run `fn(txClient)` inside an explicit PostgreSQL transaction (BEGIN/COMMIT/ROLLBACK)
  * using a single dedicated client checked out from the pool.
@@ -7,9 +15,10 @@ async function withTransaction(dbClient, fn) {
     return fn(dbClient);
   }
 
-  // If dbClient is a Pool (has .connect), check out a dedicated client
-  if (dbClient && typeof dbClient.connect === 'function') {
-    const client = await dbClient.connect();
+  // Always check out a dedicated client when given a Pool or config/db wrapper (connect / getClient / pool)
+  const dedicatedPromise = checkoutDedicatedClient(dbClient);
+  if (dedicatedPromise) {
+    const client = await dedicatedPromise;
     client._inServeSyncTx = true;
     try {
       await client.query('BEGIN');
@@ -23,11 +32,13 @@ async function withTransaction(dbClient, fn) {
       throw err;
     } finally {
       client._inServeSyncTx = false;
-      client.release();
+      if (typeof client.release === 'function') {
+        client.release();
+      }
     }
   }
 
-  // Fallback for single-client / pg-mem pool without .connect
+  // Fallback for single-client / mock without pool checkout
   dbClient._inServeSyncTx = true;
   await dbClient.query('BEGIN');
   try {

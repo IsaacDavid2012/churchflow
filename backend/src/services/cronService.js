@@ -15,15 +15,26 @@ let isDeadlineRunning = false;
 let isReminderRunning = false;
 let isYouTubeRunning = false;
 
+function checkoutLockClient(dbClient) {
+  if (!dbClient) return null;
+  if (typeof dbClient.connect === 'function') return dbClient.connect();
+  if (typeof dbClient.getClient === 'function') return dbClient.getClient();
+  if (dbClient.pool && typeof dbClient.pool.connect === 'function') return dbClient.pool.connect();
+  return null;
+}
+
 async function withAdvisoryJobLock(dbClient, jobKey, fn) {
   let lockConn = null;
   let acquired = true;
+  let pgLockHeld = false;
   try {
-    if (dbClient && typeof dbClient.connect === 'function') {
-      lockConn = await dbClient.connect();
+    const checkoutPromise = checkoutLockClient(dbClient);
+    if (checkoutPromise) {
+      lockConn = await checkoutPromise;
       try {
         const res = await lockConn.query('SELECT pg_try_advisory_lock(hashtext($1::text)) AS locked', [jobKey]);
         acquired = Boolean(res.rows[0]?.locked);
+        pgLockHeld = acquired;
       } catch (_) {
         acquired = true; // pg-mem fallback
       }
@@ -32,10 +43,14 @@ async function withAdvisoryJobLock(dbClient, jobKey, fn) {
     return await fn();
   } finally {
     if (lockConn) {
-      try {
-        await lockConn.query('SELECT pg_advisory_unlock(hashtext($1::text))', [jobKey]);
-      } catch (_) {}
-      lockConn.release();
+      if (pgLockHeld) {
+        try {
+          await lockConn.query('SELECT pg_advisory_unlock(hashtext($1::text))', [jobKey]);
+        } catch (_) {}
+      }
+      if (typeof lockConn.release === 'function') {
+        lockConn.release();
+      }
     }
   }
 }
@@ -278,6 +293,7 @@ function stopDeadlineMonitor() {
 }
 
 module.exports = {
+  withAdvisoryJobLock,
   runDeadlineCheckJob,
   runPendingReminderJob,
   runAllCronJobs,
