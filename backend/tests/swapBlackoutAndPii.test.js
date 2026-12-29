@@ -11,6 +11,7 @@ const app = require('../src/server');
 const { generateAccessToken } = require('../src/middleware/auth');
 const blackoutService = require('../src/services/blackoutService');
 const swapService = require('../src/services/swapService');
+const { approveAction } = require('../src/services/approvalService');
 
 describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
   let memPool;
@@ -89,6 +90,10 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
   }
 
   test('F-08: Swap request is rejected when target teammate has a blackout date', async () => {
+    await memPool.query(
+      "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')",
+      [svcId, posId, m1Id]
+    );
     await blackoutService.addBlackout(memPool, { musicianId: m2Id, startDate: '2027-06-15', reason: 'Travel' });
 
     await assert.rejects(
@@ -100,6 +105,51 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
           targetMusicianId: m2Id,
         }),
       /active blackout date/
+    );
+  });
+
+  test('A5: Swap request is rejected when requester does not hold the slot', async () => {
+    await assert.rejects(
+      () =>
+        swapService.createSwapRequest(memPool, {
+          serviceId: svcId,
+          positionId: posId,
+          requesterMusicianId: m1Id,
+          targetMusicianId: m2Id,
+        }),
+      /not currently assigned to this position/
+    );
+  });
+
+  test('A5: Swap approval is rejected if target teammate is already assigned to another position in the service', async () => {
+    const otherPosId = (
+      await memPool.query("INSERT INTO positions_template (name, sort_order) VALUES ('Bass', 2) RETURNING id")
+    ).rows[0].id;
+    await memPool.query(
+      "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')",
+      [svcId, posId, m1Id]
+    );
+
+    const swap = await swapService.createSwapRequest(memPool, {
+      serviceId: svcId,
+      positionId: posId,
+      requesterMusicianId: m1Id,
+      targetMusicianId: m2Id,
+    });
+    const resp = await swapService.respondToSwapRequest(memPool, swap.id, {
+      responderMusicianId: m2Id,
+      accept: true,
+    });
+
+    // Target is assigned to another position before admin approves the swap
+    await memPool.query(
+      "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')",
+      [svcId, otherPosId, m2Id]
+    );
+
+    await assert.rejects(
+      () => approveAction(memPool, resp.approval.id, { id: null, name: 'Admin' }),
+      /already assigned to Bass in this service/
     );
   });
 

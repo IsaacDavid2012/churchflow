@@ -214,6 +214,25 @@ async function executeDbMutation(txClient, row, outerDbClient = db) {
         }
       }
 
+      // Prevent double-booking: verify target teammate is not already assigned to another position in this service
+      const conflictRes = await txClient.query(
+        `SELECT a.position_id, p.name AS position_name
+         FROM assignments a
+         LEFT JOIN positions_template p ON p.id = a.position_id
+         WHERE a.service_id = $1
+           AND a.musician_id = $2
+           AND a.position_id != $3
+           AND a.status != 'declined'
+         LIMIT 1`,
+        [serviceId, targetMusicianId, positionId]
+      );
+      if (conflictRes.rows.length > 0) {
+        const conflictRole = conflictRes.rows[0].position_name || 'another position';
+        const err = new Error(`${targetName || 'Target teammate'} is already assigned to ${conflictRole} in this service`);
+        err.statusCode = 409;
+        throw err;
+      }
+
       await txClient.query(
         `UPDATE assignments
          SET musician_id = $1, status = 'confirmed', assigned_at = NOW()

@@ -24,6 +24,19 @@ async function createSwapRequest(dbClient = db, { serviceId, positionId, request
   }
   const posName = posRes.rows[0].name;
 
+  // Verify the requester actually holds this position in this service
+  const ownerRes = await dbClient.query(
+    `SELECT id FROM assignments
+     WHERE service_id = $1 AND position_id = $2 AND musician_id = $3 AND role_slot = 'primary' AND status != 'declined'
+     LIMIT 1`,
+    [serviceId, positionId, requesterMusicianId]
+  );
+  if (ownerRes.rows.length === 0) {
+    const err = new Error('Requester is not currently assigned to this position for this service');
+    err.statusCode = 400;
+    throw err;
+  }
+
   const targetRes = await dbClient.query('SELECT id, name, roles FROM musicians WHERE id = $1 AND active = true', [targetMusicianId]);
   if (targetRes.rows.length === 0) {
     const err = new Error('Target teammate not found');

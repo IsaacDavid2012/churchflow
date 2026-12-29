@@ -71,6 +71,10 @@ describe('F-02: Real PostgreSQL 16 Concurrency, Locking & Rollback Tests', { ski
 
     for (let iter = 0; iter < 20; iter++) {
       const svcId = (await pool.query("INSERT INTO services (service_date, token, status) VALUES ('2028-02-01', $1, 'rostered') RETURNING id", [uuidv4().slice(0, 10)])).rows[0].id;
+      await pool.query(
+        "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')",
+        [svcId, posId, m1]
+      );
       const swap = await createSwapRequest(pool, {
         serviceId: svcId,
         positionId: posId,
