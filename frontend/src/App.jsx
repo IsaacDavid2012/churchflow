@@ -4,7 +4,7 @@ import Navbar from './components/Navbar';
 import LoginModal from './components/LoginModal';
 import ServiceList from './components/ServiceList';
 import CreateServiceModal from './components/CreateServiceModal';
-import { isWhatsAppHubAdmin } from './components/WhatsAppHub';
+import { isWhatsAppHubAdmin } from './utils/whatsappHubAdmin';
 import ErrorBoundary from './components/ErrorBoundary';
 
 const ServiceDetail = lazy(() => import('./components/ServiceDetail'));

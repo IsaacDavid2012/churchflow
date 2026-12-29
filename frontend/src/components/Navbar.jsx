@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { isWhatsAppHubAdmin } from './WhatsAppHub';
+import { isWhatsAppHubAdmin } from '../utils/whatsappHubAdmin';
 
 export default function Navbar({
   currentTab,

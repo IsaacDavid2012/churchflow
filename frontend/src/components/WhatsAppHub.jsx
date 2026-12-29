@@ -17,14 +17,9 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { api } from '../api';
+import { isWhatsAppHubAdmin, isIsaacAdmin } from '../utils/whatsappHubAdmin';
 
-export function isWhatsAppHubAdmin(user) {
-  if (!user) return false;
-  const role = String(user.role || '').toLowerCase();
-  return role === 'admin' && user.is_whatsapp_hub_admin === true;
-}
-
-export const isIsaacAdmin = isWhatsAppHubAdmin;
+export { isWhatsAppHubAdmin, isIsaacAdmin };
 
 export default function WhatsAppHub({ currentUser, services = [], initialContact = null }) {
   const [gatewayStatus, setGatewayStatus] = useState({ ready: false, account: null, qr_image: null });
