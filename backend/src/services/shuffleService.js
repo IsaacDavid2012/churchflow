@@ -793,6 +793,16 @@ async function manualOverrideSlot(dbClient, serviceId, positionId, roleSlot, mus
   const posRes = await dbClient.query('SELECT name FROM positions_template WHERE id = $1', [positionId]);
   const posName = posRes.rows[0]?.name || 'Position';
 
+  // Capture previous assignment state for 1-click audit undo
+  const prevRes = await dbClient.query(
+    `SELECT musician_id, status FROM assignments
+     WHERE service_id = $1 AND position_id = $2 AND role_slot = $3
+     LIMIT 1`,
+    [serviceId, positionId, roleSlot]
+  );
+  const previousMusicianId = prevRes.rows[0]?.musician_id || null;
+  const previousStatus = prevRes.rows[0]?.status || 'pending';
+
   let musicianName = 'Vacant';
   if (musicianId) {
     const mRes = await dbClient.query('SELECT name FROM musicians WHERE id = $1', [musicianId]);
@@ -842,7 +852,15 @@ async function manualOverrideSlot(dbClient, serviceId, positionId, roleSlot, mus
     [
       serviceId,
       msg,
-      JSON.stringify({ position: posName, roleSlot, musicianId, musicianName }),
+      JSON.stringify({
+        position: posName,
+        positionId,
+        roleSlot,
+        musicianId: musicianId || null,
+        musicianName,
+        previousMusicianId,
+        previousStatus,
+      }),
     ]
   );
 

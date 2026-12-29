@@ -11,7 +11,7 @@ const rehearsalService = require('../src/services/rehearsalService');
 const analyticsService = require('../src/services/analyticsService');
 const templateService = require('../src/services/templateService');
 const auditService = require('../src/services/auditService');
-const { autoShuffleService, handleMusicianDeclined } = require('../src/services/shuffleService');
+const { autoShuffleService, handleMusicianDeclined, manualOverrideSlot } = require('../src/services/shuffleService');
 const { approveAction } = require('../src/services/approvalService');
 const { processInboundWhatsAppWebhook } = require('../src/routes/whatsapp');
 
@@ -215,5 +215,39 @@ describe('All 8 New Features + WhatsApp Parity', () => {
 
     const restoredSvc = (await dbClient.query("SELECT position_ids FROM services WHERE id = $1", [created.service.id])).rows[0];
     assert.ok(restoredSvc.position_ids.includes(pos2), 'Undo should restore removed role back into position_ids');
+  });
+
+  test('5. Audit Undo for manualOverrideSlot restores previous musician and status', async () => {
+    const posId = (await dbClient.query("INSERT INTO positions_template (name, sort_order) VALUES ('Keys', 1) RETURNING id")).rows[0].id;
+    const m1 = (await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('Original Keys', ARRAY['Keys'], true) RETURNING id")).rows[0].id;
+    const m2 = (await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('Override Keys', ARRAY['Keys'], true) RETURNING id")).rows[0].id;
+    const svcId = (await dbClient.query("INSERT INTO services (service_date, token, status) VALUES ('2027-01-10', 'tok-undo-override', 'rostered') RETURNING id")).rows[0].id;
+
+    await dbClient.query(
+      "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')",
+      [svcId, posId, m1]
+    );
+
+    await manualOverrideSlot(dbClient, svcId, posId, 'primary', m2, 'Subbing in');
+
+    const afterOverride = (
+      await dbClient.query("SELECT musician_id, status FROM assignments WHERE service_id = $1 AND position_id = $2 AND role_slot = 'primary'", [svcId, posId])
+    ).rows[0];
+    assert.strictEqual(afterOverride.musician_id, m2);
+    assert.strictEqual(afterOverride.status, 'pending');
+
+    const logRow = (
+      await dbClient.query("SELECT id FROM notifications_log WHERE service_id = $1 AND type = 'manual_override' ORDER BY created_at DESC LIMIT 1", [svcId])
+    ).rows[0];
+    assert.ok(logRow, 'manual_override audit log entry should exist');
+
+    const undoRes = await auditService.undoAuditAction(dbClient, logRow.id, { name: 'Admin' });
+    assert.strictEqual(undoRes.undone, true);
+
+    const restored = (
+      await dbClient.query("SELECT musician_id, status FROM assignments WHERE service_id = $1 AND position_id = $2 AND role_slot = 'primary'", [svcId, posId])
+    ).rows[0];
+    assert.strictEqual(restored.musician_id, m1, 'Undo should restore original musician');
+    assert.strictEqual(restored.status, 'confirmed', 'Undo should restore previous assignment status');
   });
 });
