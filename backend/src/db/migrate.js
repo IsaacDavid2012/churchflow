@@ -68,16 +68,6 @@ async function runMigrations() {
           ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS undone_at TIMESTAMPTZ;
           ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS undone_by VARCHAR(255);
         END IF;
-        CREATE TABLE IF NOT EXISTS wa_identities (
-          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-          user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-          musician_id UUID REFERENCES musicians(id) ON DELETE CASCADE,
-          phone_e164 VARCHAR(50) UNIQUE,
-          wa_lid VARCHAR(100) UNIQUE,
-          is_whatsapp_hub_admin BOOLEAN DEFAULT false,
-          verified BOOLEAN DEFAULT true,
-          created_at TIMESTAMPTZ DEFAULT NOW()
-        );
 
         IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'musicians') THEN
           ALTER TABLE musicians ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE SET NULL;
@@ -94,7 +84,9 @@ async function runMigrations() {
 
         IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'positions_template') THEN
           ALTER TABLE positions_template ADD COLUMN IF NOT EXISTS ministry VARCHAR(100) DEFAULT 'Worship Team';
-          ALTER TABLE positions_template ADD COLUMN IF NOT EXISTS ministry_id UUID REFERENCES groups(id) ON DELETE SET NULL;
+          IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'groups') THEN
+            ALTER TABLE positions_template ADD COLUMN IF NOT EXISTS ministry_id UUID REFERENCES groups(id) ON DELETE SET NULL;
+          END IF;
         END IF;
 
         IF EXISTS (SELECT FROM information_schema.tables WHERE table_name = 'services') THEN
@@ -123,7 +115,10 @@ async function runMigrations() {
       END $$;
     `);
 
-    // Ensure Classroom tables exist
+    // Run core schema (creates all tables in dependency order if not already present)
+    await client.query(sql);
+
+    // Ensure incremental post-schema columns, tables, and safe backfills exist
     await client.query(`
       CREATE TABLE IF NOT EXISTS ministry_members (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -272,9 +267,6 @@ async function runMigrations() {
       WHERE NOT EXISTS (SELECT 1 FROM feed_posts fp WHERE fp.title = ga.title AND fp.created_at = ga.created_at);
 
     `);
-
-    // Run core schema
-    await client.query(sql);
 
     // Sync roles between users and musicians
     await client.query(`
