@@ -189,6 +189,19 @@ describe('All 8 New Features + WhatsApp Parity', () => {
     assert.ok(Array.isArray(analytics.members));
     assert.ok(Array.isArray(analytics.burnoutAlerts));
 
+    // Song Analytics from service_plan_items
+    const songRow = (
+      await dbClient.query("INSERT INTO songs (title, artist, default_key) VALUES ('Goodness of God', 'Bethel', 'A') RETURNING id")
+    ).rows[0];
+    await dbClient.query(
+      "INSERT INTO service_plan_items (service_id, item_order, item_type, title, song_id, song_key) VALUES ($1, 1, 'song', 'Goodness of God', $2, 'A'), ($1, 2, 'song', 'Goodness of God', $2, 'G')",
+      [created.service.id, songRow.id]
+    );
+    const songAnalytics = await analyticsService.getSongAnalytics(dbClient);
+    assert.strictEqual(songAnalytics.topSongs.length, 1);
+    assert.strictEqual(songAnalytics.topSongs[0].title, 'Goodness of God');
+    assert.strictEqual(Number(songAnalytics.topSongs[0].play_count), 2);
+
     // Audit Trail & 1-Click Undo for role_removed
     const logRes = await dbClient.query(
       "INSERT INTO notifications_log (service_id, type, message, metadata) VALUES ($1, 'role_removed', 'Removed Guitar', $2) RETURNING id",

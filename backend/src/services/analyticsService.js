@@ -81,18 +81,21 @@ async function getTeamFairnessAndBurnout(dbClient = db) {
 async function getSongAnalytics(dbClient = db) {
   try {
     const topSongsRes = await dbClient.query(
-      `SELECT sp.song_id, COALESCE(s.title, 'Song') AS title,
-              COUNT(sp.id) AS play_count,
-              ARRAY_AGG(DISTINCT sp.key_played) FILTER (WHERE sp.key_played IS NOT NULL) AS keys_used
-       FROM song_history sp
-       LEFT JOIN songs s ON s.id = sp.song_id
-       GROUP BY sp.song_id, s.title
+      `SELECT spi.song_id,
+              COALESCE(s.title, MAX(spi.title), 'Song') AS title,
+              COUNT(spi.id) AS play_count,
+              ARRAY_AGG(DISTINCT spi.song_key) FILTER (WHERE spi.song_key IS NOT NULL) AS keys_used
+       FROM service_plan_items spi
+       LEFT JOIN songs s ON s.id = spi.song_id
+       WHERE spi.song_id IS NOT NULL
+       GROUP BY spi.song_id, s.title
        ORDER BY play_count DESC
        LIMIT 15`
     );
     return { topSongs: topSongsRes.rows };
-  } catch (_) {
-    return { topSongs: [] };
+  } catch (err) {
+    console.error('[Analytics] getSongAnalytics failed:', err);
+    throw err;
   }
 }
 
