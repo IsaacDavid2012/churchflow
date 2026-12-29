@@ -29,8 +29,10 @@ const DEFAULT_SERVICE_TYPES = [
 
 const SERVICE_STATUSES = [
   { id: 'draft', label: 'Draft' },
-  { id: 'published', label: 'Published' },
+  { id: 'availability_open', label: 'Availability Open' },
+  { id: 'rostered', label: 'Rostered' },
   { id: 'confirmed', label: 'Confirmed' },
+  { id: 'completed', label: 'Completed' },
 ];
 
 export default function ServiceDetailScreen({ service, onBack, user, isDark = false }) {
