@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -13,6 +13,7 @@ import {
   Platform,
   Share,
   BackHandler,
+  AppState,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../api/client';
@@ -103,32 +104,19 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
   const [broadcastingWa, setBroadcastingWa] = useState(false);
   const [waBroadcastResult, setWaBroadcastResult] = useState(null);
 
-  const fetchServiceData = async (showSpinner = true) => {
+  const appStateRef = useRef(AppState.currentState || 'active');
+
+  const fetchStaticData = async () => {
     try {
-      if (showSpinner && lineup.length === 0) setLoading(true);
-      const [svcData, musiciansData, logsData, campusesData, typesData] = await Promise.all([
-        api.getService(service.id),
+      const [musiciansData, campusesData, typesData] = await Promise.all([
         api.getMusicians().catch(() => []),
-        api.getAuditLogs(service.id).catch(() => []),
         api.getCampuses().catch(() => []),
         api.getServiceTypes().catch(() => []),
       ]);
 
-      if (svcData) {
-        setServiceInfo(svcData.service || service);
-        setLineup(Array.isArray(svcData.lineup) ? svcData.lineup : []);
-        const rawPlan = svcData.planItems || svcData.plan || [];
-        setAllPlanItems(Array.isArray(rawPlan) ? rawPlan : []);
-        const items = (Array.isArray(rawPlan) ? rawPlan : []).filter((i) => i.item_type !== 'song');
-        setPlanItems(Array.isArray(items) ? items : []);
-        setAvailability(svcData.availability || { available: [], declined: [] });
-      }
-
       if (Array.isArray(typesData) && typesData.length > 0) {
         setServiceTypes(typesData);
       }
-
-      setAuditLogs(Array.isArray(logsData) ? logsData : []);
 
       if (Array.isArray(musiciansData)) {
         const eligibleLeaders = musiciansData.filter((m) => {
@@ -144,6 +132,30 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
         setCampuses(campusesData);
       }
     } catch (err) {
+      console.error('Fetch service static data error:', err);
+    }
+  };
+
+  const fetchServiceData = async (showSpinner = true) => {
+    try {
+      if (showSpinner && lineup.length === 0) setLoading(true);
+      const [svcData, logsData] = await Promise.all([
+        api.getService(service.id),
+        api.getAuditLogs(service.id).catch(() => []),
+      ]);
+
+      if (svcData) {
+        setServiceInfo(svcData.service || service);
+        setLineup(Array.isArray(svcData.lineup) ? svcData.lineup : []);
+        const rawPlan = svcData.planItems || svcData.plan || [];
+        setAllPlanItems(Array.isArray(rawPlan) ? rawPlan : []);
+        const items = (Array.isArray(rawPlan) ? rawPlan : []).filter((i) => i.item_type !== 'song');
+        setPlanItems(Array.isArray(items) ? items : []);
+        setAvailability(svcData.availability || { available: [], declined: [] });
+      }
+
+      setAuditLogs(Array.isArray(logsData) ? logsData : []);
+    } catch (err) {
       if (showSpinner) console.error('Fetch service detail error:', err);
     } finally {
       if (showSpinner) setLoading(false);
@@ -151,11 +163,27 @@ export default function ServiceDetailScreen({ service, onBack, user, isDark = fa
   };
 
   useEffect(() => {
+    fetchStaticData();
+  }, [service.id]);
+
+  useEffect(() => {
     fetchServiceData(true);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (prevState !== 'active' && nextState === 'active') {
+        fetchServiceData(false);
+      }
+    });
     const interval = setInterval(() => {
-      fetchServiceData(false);
+      if (appStateRef.current === 'active') {
+        fetchServiceData(false);
+      }
     }, 4000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      appStateSub.remove();
+    };
   }, [service.id]);
 
   // Handle Android Hardware / Swipe Back Button
