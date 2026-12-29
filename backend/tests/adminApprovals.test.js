@@ -6,7 +6,8 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 
 const { runDeadlineCheckJob } = require('../src/services/cronService');
-const { listApprovals, approveAction, rejectAction } = require('../src/services/approvalService');
+const { listApprovals, approveAction, rejectAction, proposeApproval } = require('../src/services/approvalService');
+const whatsappService = require('../src/services/whatsappService');
 
 describe('Admin Approval Queue Governance', () => {
   let dbClient;
@@ -119,5 +120,100 @@ describe('Admin Approval Queue Governance', () => {
     );
     assert.strictEqual(primary.rows[0].musician_id, primaryId);
     assert.strictEqual(primary.rows[0].status, 'pending');
+  });
+
+  test('decline_auto_promote sends no WhatsApp alerts if the approval transaction rolls back', async () => {
+    const posId = (
+      await dbClient.query("INSERT INTO positions_template (name, sort_order) VALUES ('Guitar', 1) RETURNING id")
+    ).rows[0].id;
+    const primaryId = (
+      await dbClient.query("INSERT INTO musicians (name, phone, roles, active) VALUES ('G1 Decliner', '+60120000001', ARRAY['Guitar'], true) RETURNING id")
+    ).rows[0].id;
+    const backupId = (
+      await dbClient.query("INSERT INTO musicians (name, phone, roles, active) VALUES ('G2 Backup', '+60120000002', ARRAY['Guitar'], true) RETURNING id")
+    ).rows[0].id;
+
+    const svcId = (
+      await dbClient.query(
+        "INSERT INTO services (service_date, service_time, token, status) VALUES ('2027-07-01', '10:00 AM', 'tok-wa-rollback', 'rostered') RETURNING id"
+      )
+    ).rows[0].id;
+
+    await dbClient.query(
+      "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'declined'), ($1, $2, $4, 'backup', 'pending')",
+      [svcId, posId, primaryId, backupId]
+    );
+
+    const { approval } = await proposeApproval(dbClient, {
+      actionType: 'decline_auto_promote',
+      title: 'Promote Guitar backup',
+      summary: 'Test rollback',
+      payload: { serviceId: svcId, musicianId: primaryId },
+    });
+
+    // Spy on WhatsApp sends
+    let promoSendCount = 0;
+    let leaderSendCount = 0;
+    const origPromo = whatsappService.sendEmergencyPromotionAlert;
+    const origLeader = whatsappService.sendLeaderUnfilledSlotAlert;
+    whatsappService.sendEmergencyPromotionAlert = async () => {
+      promoSendCount += 1;
+      return { success: true };
+    };
+    whatsappService.sendLeaderUnfilledSlotAlert = async () => {
+      leaderSendCount += 1;
+      return { success: true };
+    };
+
+    // Wrap dbClient.connect so the final approval UPDATE fails inside the transaction and triggers ROLLBACK
+    let rollbackCalled = false;
+    let shouldFail = true;
+    const origConnect = dbClient.connect.bind(dbClient);
+    const failingPool = {
+      query: dbClient.query.bind(dbClient),
+      connect: async () => {
+        const client = await origConnect();
+        const origQuery = client.query.bind(client);
+        client.query = async (sql, params) => {
+          if (typeof sql === 'string' && sql.trim().toUpperCase() === 'ROLLBACK') {
+            rollbackCalled = true;
+          }
+          if (shouldFail && typeof sql === 'string' && sql.includes("SET status = 'approved'")) {
+            throw new Error('Simulated DB failure before commit');
+          }
+          return origQuery(sql, params);
+        };
+        return client;
+      },
+    };
+
+    try {
+      await assert.rejects(
+        () => approveAction(failingPool, approval.id, { id: null, name: 'Admin' }),
+        /Simulated DB failure before commit/
+      );
+      assert.strictEqual(rollbackCalled, true, 'Transaction should have rolled back');
+      assert.strictEqual(promoSendCount, 0, 'No promotion WhatsApp message should be sent on rollback');
+      assert.strictEqual(leaderSendCount, 0, 'No leader WhatsApp message should be sent on rollback');
+
+      // Reset row for commit check (pg-mem does not revert rows on ROLLBACK) and verify WhatsApp fires post-commit
+      shouldFail = false;
+      await dbClient.query("UPDATE pending_admin_approvals SET status = 'pending' WHERE id = $1", [approval.id]);
+      await dbClient.query(
+        "UPDATE assignments SET musician_id = $1, status = 'declined' WHERE service_id = $2 AND position_id = $3 AND role_slot = 'primary'",
+        [primaryId, svcId, posId]
+      );
+      await dbClient.query(
+        "UPDATE assignments SET musician_id = $1, status = 'pending' WHERE service_id = $2 AND position_id = $3 AND role_slot = 'backup'",
+        [backupId, svcId, posId]
+      );
+
+      await approveAction(dbClient, approval.id, { id: null, name: 'Admin' });
+      assert.strictEqual(promoSendCount, 1, 'Promotion WhatsApp message should be sent after commit');
+    } finally {
+      shouldFail = false;
+      whatsappService.sendEmergencyPromotionAlert = origPromo;
+      whatsappService.sendLeaderUnfilledSlotAlert = origLeader;
+    }
   });
 });

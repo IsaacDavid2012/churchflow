@@ -496,7 +496,8 @@ async function autoShuffleService(outerDbClient, serviceId, options = {}) {
  * @param {string} musicianId - UUID of declining musician
  * @returns {Promise<object>} Summary of actions taken and notifications
  */
-async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
+async function handleMusicianDeclined(dbClient, serviceId, musicianId, options = {}) {
+  const { deferNotifications = false } = options || {};
   // 1. Get musician details
   const musicianRes = await dbClient.query('SELECT * FROM musicians WHERE id = $1', [musicianId]);
   if (musicianRes.rows.length === 0) return { modified: false };
@@ -577,6 +578,7 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
   }
 
   const notifications = [];
+  const pendingWhatsAppSends = [];
 
   for (const currentAssign of assignRes.rows) {
     const positionId = currentAssign.position_id;
@@ -654,17 +656,20 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
           [serviceId, msg, JSON.stringify({ position: positionName, declined: musician.name, promoted: promotedMusician.name, newBackup: newBackup ? newBackup.name : null })]
         );
 
-        // Automated WhatsApp notification to the promoted backup
+        // Queue WhatsApp notification to the promoted backup (sent post-commit when deferred)
         try {
           const pInfo = await dbClient.query('SELECT id, name, phone FROM musicians WHERE id = $1', [promotedMusician.id]);
           if (pInfo.rows.length > 0 && pInfo.rows[0].phone) {
-            whatsappService.sendEmergencyPromotionAlert({
-              musician: pInfo.rows[0],
-              service,
-              positionName,
-              declinedByName: musician.name,
-              dbClient,
-            }).catch((err) => console.error('[WhatsApp Promotion Alert Error]:', err));
+            const promotedRecipient = pInfo.rows[0];
+            pendingWhatsAppSends.push((notifyDb) =>
+              whatsappService.sendEmergencyPromotionAlert({
+                musician: promotedRecipient,
+                service,
+                positionName,
+                declinedByName: musician.name,
+                dbClient: notifyDb,
+              }).catch((err) => console.error('[WhatsApp Promotion Alert Error]:', err))
+            );
           }
         } catch (waErr) {
           console.error('[WhatsApp Promotion Alert Error]:', waErr.message);
@@ -691,19 +696,17 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
             [serviceId, msg, JSON.stringify({ position: positionName, declined: musician.name, newPrimary: newPrimary.name })]
           );
 
-          // Automated WhatsApp notification to newly scheduled primary
-          try {
-            if (newPrimary && newPrimary.phone) {
+          // Queue WhatsApp notification to newly scheduled primary (sent post-commit when deferred)
+          if (newPrimary && newPrimary.phone) {
+            pendingWhatsAppSends.push((notifyDb) =>
               whatsappService.sendEmergencyPromotionAlert({
                 musician: newPrimary,
                 service,
                 positionName,
                 declinedByName: musician.name,
-                dbClient,
-              }).catch((err) => console.error('[WhatsApp Primary Alert Error]:', err));
-            }
-          } catch (waErr) {
-            console.error('[WhatsApp Primary Alert Error]:', waErr.message);
+                dbClient: notifyDb,
+              }).catch((err) => console.error('[WhatsApp Primary Alert Error]:', err))
+            );
           }
         } else {
           // No one else available for this role
@@ -738,13 +741,17 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
               }
             }
             if (leaderPhone) {
-              whatsappService.sendLeaderUnfilledSlotAlert({
-                leaderPhone,
-                leaderName,
-                service,
-                positionName,
-                declinedByName: musician.name,
-              }).catch((err) => console.error('[WhatsApp Leader Unfilled Alert Error]:', err));
+              const targetLeaderPhone = leaderPhone;
+              const targetLeaderName = leaderName;
+              pendingWhatsAppSends.push(() =>
+                whatsappService.sendLeaderUnfilledSlotAlert({
+                  leaderPhone: targetLeaderPhone,
+                  leaderName: targetLeaderName,
+                  service,
+                  positionName,
+                  declinedByName: musician.name,
+                }).catch((err) => console.error('[WhatsApp Leader Unfilled Alert Error]:', err))
+              );
             }
           } catch (waErr) {
             console.error('[WhatsApp Leader Unfilled Alert Error]:', waErr.message);
@@ -762,9 +769,20 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
     }
   }
 
+  const dispatchNotifications = async (notifyDb = dbClient) => {
+    for (const sendFn of pendingWhatsAppSends) {
+      await sendFn(notifyDb);
+    }
+  };
+
+  if (!deferNotifications) {
+    await dispatchNotifications(dbClient);
+  }
+
   return {
     modified: true,
     notifications,
+    ...(deferNotifications ? { dispatchNotifications } : {}),
   };
 }
 

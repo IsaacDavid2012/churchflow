@@ -91,7 +91,7 @@ async function listApprovals(dbClient = db, status = 'pending') {
  * Execute ONLY DB mutations inside the transaction.
  * External side effects (WhatsApp, FCM) are returned to run AFTER commit.
  */
-async function executeDbMutation(txClient, row) {
+async function executeDbMutation(txClient, row, outerDbClient = db) {
   const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : (row.payload || {});
 
   switch (row.action_type) {
@@ -176,8 +176,15 @@ async function executeDbMutation(txClient, row) {
         `UPDATE assignments SET status = 'pending' WHERE service_id = $1 AND musician_id = $2 AND status = 'declined'`,
         [serviceId, musicianId]
       );
-      const result = await handleMusicianDeclined(txClient, serviceId, musicianId);
-      return { dbResult: { executed: true, result }, sideEffect: null };
+      const result = await handleMusicianDeclined(txClient, serviceId, musicianId, { deferNotifications: true });
+      const { dispatchNotifications, ...dbResultPayload } = result;
+      return {
+        dbResult: { executed: true, result: dbResultPayload },
+        sideEffect:
+          typeof dispatchNotifications === 'function'
+            ? () => dispatchNotifications(outerDbClient)
+            : null,
+      };
     }
 
     case 'auto_shuffle': {
@@ -264,7 +271,7 @@ async function approveAction(dbClient, approvalId, adminUser, note = '') {
     }
 
     const row = claimRes.rows[0];
-    const { dbResult, sideEffect } = await executeDbMutation(tx, row);
+    const { dbResult, sideEffect } = await executeDbMutation(tx, row, dbClient);
 
     const updated = await tx.query(
       `UPDATE pending_admin_approvals
