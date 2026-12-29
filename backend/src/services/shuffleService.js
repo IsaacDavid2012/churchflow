@@ -541,6 +541,13 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
   const declinedMusicianIds = new Set(allAvailRes.rows.filter((r) => r.status === 'declined').map((r) => r.musician_id));
   declinedMusicianIds.add(musicianId);
 
+  // Exclude musicians with active blackout dates on this service date
+  const blackoutIds = await getBlackoutMusicianIdsForDate(dbClient, service.service_date);
+  blackoutIds.forEach((bId) => {
+    declinedMusicianIds.add(bId);
+    availableMusicianIds.delete(bId);
+  });
+
   // Compute fresh fairness rankings
   const fairnessRankings = await computeFairnessRankings(dbClient, service.service_date);
 
@@ -587,7 +594,9 @@ async function handleMusicianDeclined(dbClient, serviceId, musicianId) {
       );
 
       let promotedMusician = null;
-      const validBackupRow = backupRes.rows.find((r) => r.musician_id && r.musician_id !== musicianId);
+      const validBackupRow = backupRes.rows.find(
+        (r) => r.musician_id && r.musician_id !== musicianId && !blackoutIds.has(r.musician_id)
+      );
 
       if (validBackupRow) {
         const backupSlot = validBackupRow;

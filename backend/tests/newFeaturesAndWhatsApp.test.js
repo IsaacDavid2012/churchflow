@@ -11,7 +11,7 @@ const rehearsalService = require('../src/services/rehearsalService');
 const analyticsService = require('../src/services/analyticsService');
 const templateService = require('../src/services/templateService');
 const auditService = require('../src/services/auditService');
-const { autoShuffleService } = require('../src/services/shuffleService');
+const { autoShuffleService, handleMusicianDeclined } = require('../src/services/shuffleService');
 const { approveAction } = require('../src/services/approvalService');
 const { processInboundWhatsAppWebhook } = require('../src/routes/whatsapp');
 
@@ -77,6 +77,26 @@ describe('All 8 New Features + WhatsApp Parity', () => {
 
     const assign = (await dbClient.query("SELECT musician_id FROM assignments WHERE service_id = $1 AND position_id = $2 AND role_slot = 'primary'", [svcId, posId])).rows[0];
     assert.strictEqual(assign.musician_id, d2, 'Ben should be scheduled even though Alex previously marked available');
+  });
+
+  test('1c. Decline Replacement: Excludes musicians with active blackout dates', async () => {
+    const posId = (await dbClient.query("INSERT INTO positions_template (name, sort_order) VALUES ('Drums', 1) RETURNING id")).rows[0].id;
+    const d1 = (await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('Aaron Primary', ARRAY['Drums'], true) RETURNING id")).rows[0].id;
+    const d2 = (await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('Ben BlackedOut', ARRAY['Drums'], true) RETURNING id")).rows[0].id;
+    const d3 = (await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('Carl Available', ARRAY['Drums'], true) RETURNING id")).rows[0].id;
+
+    const svcId = (await dbClient.query("INSERT INTO services (service_date, token, status) VALUES ('2026-12-22', 'tok-decl-blk-1', 'rostered') RETURNING id")).rows[0].id;
+    await dbClient.query("INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')", [svcId, posId, d1]);
+    await dbClient.query("INSERT INTO availability (musician_id, service_id, status) VALUES ($1, $2, 'available'), ($3, $2, 'available')", [d2, svcId, d3]);
+
+    // Ben (who ranks alphabetically ahead of Carl) has a blackout on this service date
+    await blackoutService.addBlackout(dbClient, { musicianId: d2, startDate: '2026-12-22', reason: 'Holiday' });
+
+    const res = await handleMusicianDeclined(dbClient, svcId, d1);
+    assert.strictEqual(res.modified, true);
+
+    const primary = (await dbClient.query("SELECT musician_id FROM assignments WHERE service_id = $1 AND position_id = $2 AND role_slot = 'primary'", [svcId, posId])).rows[0];
+    assert.strictEqual(primary.musician_id, d3, 'Carl should be chosen as replacement because Ben is blacked out');
   });
 
   test('2. Peer Swap Workflow: Teammate accepts -> queues Admin Approval -> Admin approves swap', async () => {
