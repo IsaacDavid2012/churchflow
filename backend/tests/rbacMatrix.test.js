@@ -124,5 +124,10 @@ describe('F-03: Express Route Table Coverage & RBAC/IDOR Guard', () => {
     assert.strictEqual(await req('/api/approvals', 'admin'), 200);
     assert.strictEqual(await req('/api/approvals/audit', 'pastor'), 403);
     assert.strictEqual(await req('/api/approvals/audit', 'admin'), 200);
+
+    // 4. Analytics overview: Leader+ only (member blocked 403, leader & admin allowed 200)
+    assert.strictEqual(await req('/api/services/analytics/overview', 'member'), 403);
+    assert.strictEqual(await req('/api/services/analytics/overview', 'leader'), 200);
+    assert.strictEqual(await req('/api/services/analytics/overview', 'admin'), 200);
   });
 });

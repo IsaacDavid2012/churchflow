@@ -24,7 +24,7 @@ router.use(authMiddleware);
 router.use('/types', require('./serviceTypes'));
 
 // GET /api/services/analytics/overview - Fairness, Burnout & Song Analytics
-router.get('/analytics/overview', async (req, res) => {
+router.get('/analytics/overview', requireRole([ROLES.ADMIN, ROLES.PASTOR, ROLES.MANAGER, ROLES.LEADER]), async (req, res) => {
   try {
     const [team, songs] = await Promise.all([
       analyticsService.getTeamFairnessAndBurnout(db),
