@@ -328,7 +328,23 @@ async function rejectAction(dbClient, approvalId, adminUser, note = '') {
       throw err;
     }
 
-    return { approval: updated.rows[0] };
+    const approval = updated.rows[0];
+    if (approval.action_type === 'swap_request') {
+      const payload = typeof approval.payload === 'string' ? JSON.parse(approval.payload) : (approval.payload || {});
+      if (payload.swapId) {
+        await tx.query(
+          `UPDATE swap_requests SET status = 'rejected', updated_at = NOW() WHERE id = $1`,
+          [payload.swapId]
+        );
+      } else {
+        await tx.query(
+          `UPDATE swap_requests SET status = 'rejected', updated_at = NOW() WHERE approval_id = $1`,
+          [approval.id]
+        );
+      }
+    }
+
+    return { approval };
   });
 }
 

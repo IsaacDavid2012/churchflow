@@ -7,6 +7,7 @@ const { v4: uuidv4 } = require('uuid');
 
 const { runDeadlineCheckJob } = require('../src/services/cronService');
 const { listApprovals, approveAction, rejectAction, proposeApproval } = require('../src/services/approvalService');
+const swapService = require('../src/services/swapService');
 const whatsappService = require('../src/services/whatsappService');
 
 describe('Admin Approval Queue Governance', () => {
@@ -215,5 +216,57 @@ describe('Admin Approval Queue Governance', () => {
       whatsappService.sendEmergencyPromotionAlert = origPromo;
       whatsappService.sendLeaderUnfilledSlotAlert = origLeader;
     }
+  });
+
+  test('Rejecting a swap_request approval also rejects swap_requests and unlocks the slot for a new swap', async () => {
+    const posId = (
+      await dbClient.query("INSERT INTO positions_template (name, sort_order) VALUES ('Bass', 1) RETURNING id")
+    ).rows[0].id;
+    const m1 = (
+      await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('B1 Requester', ARRAY['Bass'], true) RETURNING id")
+    ).rows[0].id;
+    const m2 = (
+      await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('B2 TargetOne', ARRAY['Bass'], true) RETURNING id")
+    ).rows[0].id;
+    const m3 = (
+      await dbClient.query("INSERT INTO musicians (name, roles, active) VALUES ('B3 TargetTwo', ARRAY['Bass'], true) RETURNING id")
+    ).rows[0].id;
+
+    const svcId = (
+      await dbClient.query(
+        "INSERT INTO services (service_date, service_time, token, status) VALUES ('2027-08-01', '10:00 AM', 'tok-swap-rej', 'rostered') RETURNING id"
+      )
+    ).rows[0].id;
+    await dbClient.query(
+      "INSERT INTO assignments (service_id, position_id, musician_id, role_slot, status) VALUES ($1, $2, $3, 'primary', 'confirmed')",
+      [svcId, posId, m1]
+    );
+
+    const swap1 = await swapService.createSwapRequest(dbClient, {
+      serviceId: svcId,
+      positionId: posId,
+      requesterMusicianId: m1,
+      targetMusicianId: m2,
+    });
+    const resp = await swapService.respondToSwapRequest(dbClient, swap1.id, {
+      responderMusicianId: m2,
+      accept: true,
+    });
+    assert.strictEqual(resp.swap.status, 'pending_admin');
+
+    // Admin rejects the swap approval
+    await rejectAction(dbClient, resp.approval.id, { id: null, name: 'Admin' }, 'Not approved');
+
+    const rejectedSwap = (await dbClient.query('SELECT status FROM swap_requests WHERE id = $1', [swap1.id])).rows[0];
+    assert.strictEqual(rejectedSwap.status, 'rejected', 'Linked swap_requests row should be marked rejected');
+
+    // A new swap for the exact same (service_id, position_id) slot should now succeed
+    const swap2 = await swapService.createSwapRequest(dbClient, {
+      serviceId: svcId,
+      positionId: posId,
+      requesterMusicianId: m1,
+      targetMusicianId: m3,
+    });
+    assert.strictEqual(swap2.status, 'pending_peer');
   });
 });
