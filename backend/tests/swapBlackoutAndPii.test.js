@@ -73,7 +73,7 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     };
     db.getClient = () => memPool.connect();
 
-    for (const r of ['admin', 'leader', 'member']) {
+    for (const r of ['admin', 'pastor', 'manager', 'leader', 'member']) {
       const u = (
         await memPool.query(
           `INSERT INTO users (username, password_hash, name, role, status, token_version)
@@ -175,8 +175,8 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     );
   });
 
-  test('F-10: Member sees zero PII of others (only own record); Leader sees phone/email only; Admin sees all', async () => {
-    // 1. Member view
+  test('F-10 / F3: Only admin & pastor (or own record) see phone/email/PII on GET /api/musicians', async () => {
+    // 1. Member view: zero PII of others, keeps own fields
     const memRes = await req('/api/musicians', 'member');
     assert.strictEqual(memRes.status, 200);
     const otherAsMember = memRes.body.find((m) => m.id === m2Id);
@@ -188,24 +188,33 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     assert.strictEqual(otherAsMember.birthday, undefined);
     assert.strictEqual(otherAsMember.notes, undefined);
     assert.strictEqual(ownAsMember.phone, '+60121111111');
+    assert.strictEqual(ownAsMember.email, 'own@test.local');
 
-    // 2. Leader view (phone + email, NO address/birthday/notes)
-    const leaderRes = await req('/api/musicians', 'leader');
-    const otherAsLeader = leaderRes.body.find((m) => m.id === m2Id);
-    assert.strictEqual(otherAsLeader.phone, '+60129999999');
-    assert.strictEqual(otherAsLeader.email, 'other@test.local');
-    assert.strictEqual(otherAsLeader.address, undefined);
-    assert.strictEqual(otherAsLeader.birthday, undefined);
-    assert.strictEqual(otherAsLeader.notes, undefined);
+    // 2. Leader & Manager views: NO phone, email, address, birthday, or notes of others
+    for (const r of ['leader', 'manager']) {
+      const res = await req('/api/musicians', r);
+      assert.strictEqual(res.status, 200);
+      const other = res.body.find((m) => m.id === m2Id);
+      assert.strictEqual(other.phone, undefined, `${r} must not see other phone`);
+      assert.strictEqual(other.email, undefined, `${r} must not see other email`);
+      assert.strictEqual(other.address, undefined, `${r} must not see other address`);
+      assert.strictEqual(other.birthday, undefined, `${r} must not see other birthday`);
+      assert.strictEqual(other.notes, undefined, `${r} must not see other notes`);
+    }
 
-    // 3. Admin view (full PII)
-    const adminRes = await req('/api/musicians', 'admin');
-    const otherAsAdmin = adminRes.body.find((m) => m.id === m2Id);
-    assert.strictEqual(otherAsAdmin.address, '999 Secret Rd');
-    assert.strictEqual(otherAsAdmin.notes, 'Private pastoral note');
+    // 3. Pastor & Admin views: full PII including phone and email
+    for (const r of ['pastor', 'admin']) {
+      const res = await req('/api/musicians', r);
+      assert.strictEqual(res.status, 200);
+      const other = res.body.find((m) => m.id === m2Id);
+      assert.strictEqual(other.phone, '+60129999999', `${r} should see phone`);
+      assert.strictEqual(other.email, 'other@test.local', `${r} should see email`);
+      assert.strictEqual(other.address, '999 Secret Rd', `${r} should see address`);
+      assert.strictEqual(other.notes, 'Private pastoral note', `${r} should see notes`);
+    }
   });
 
-  test('B1: GET /api/musicians/:id redacts PII by role & GET /api/musicians/households blocks members', async () => {
+  test('B1 / F3: GET /api/musicians/:id redacts PII by role & GET /api/musicians/households blocks members', async () => {
     const hh = (
       await memPool.query(
         `INSERT INTO households (name, primary_phone, address) VALUES ('Secret Family', '+60120001111', '88 Private Lane') RETURNING id`
@@ -213,15 +222,17 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     ).rows[0];
     await memPool.query('UPDATE musicians SET household_id = $1 WHERE id IN ($2, $3)', [hh.id, m1Id, m2Id]);
 
-    // Member viewing another person: no phone/email/address/birthday/notes/household_address
-    const otherAsMember = await req(`/api/musicians/${m2Id}`, 'member');
-    assert.strictEqual(otherAsMember.status, 200);
-    assert.strictEqual(otherAsMember.body.musician.phone, undefined);
-    assert.strictEqual(otherAsMember.body.musician.email, undefined);
-    assert.strictEqual(otherAsMember.body.musician.address, undefined);
-    assert.strictEqual(otherAsMember.body.musician.birthday, undefined);
-    assert.strictEqual(otherAsMember.body.musician.notes, undefined);
-    assert.strictEqual(otherAsMember.body.musician.household_address, undefined);
+    // Member, leader, and manager viewing another person: no phone/email/address/birthday/notes/household_address
+    for (const r of ['member', 'leader', 'manager']) {
+      const otherRes = await req(`/api/musicians/${m2Id}`, r);
+      assert.strictEqual(otherRes.status, 200);
+      assert.strictEqual(otherRes.body.musician.phone, undefined, `${r} must not see other phone on /:id`);
+      assert.strictEqual(otherRes.body.musician.email, undefined, `${r} must not see other email on /:id`);
+      assert.strictEqual(otherRes.body.musician.address, undefined, `${r} must not see other address on /:id`);
+      assert.strictEqual(otherRes.body.musician.birthday, undefined, `${r} must not see other birthday on /:id`);
+      assert.strictEqual(otherRes.body.musician.notes, undefined, `${r} must not see other notes on /:id`);
+      assert.strictEqual(otherRes.body.musician.household_address, undefined, `${r} must not see household_address on /:id`);
+    }
 
     // Member viewing own record: keeps own fields + household_address
     const ownAsMember = await req(`/api/musicians/${m1Id}`, 'member');
@@ -231,14 +242,16 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     assert.strictEqual(ownAsMember.body.musician.address, '123 Own St');
     assert.strictEqual(ownAsMember.body.musician.household_address, '88 Private Lane');
 
-    // Admin viewing another person: sees everything including household_address
-    const otherAsAdmin = await req(`/api/musicians/${m2Id}`, 'admin');
-    assert.strictEqual(otherAsAdmin.status, 200);
-    assert.strictEqual(otherAsAdmin.body.musician.phone, '+60129999999');
-    assert.strictEqual(otherAsAdmin.body.musician.email, 'other@test.local');
-    assert.strictEqual(otherAsAdmin.body.musician.address, '999 Secret Rd');
-    assert.strictEqual(otherAsAdmin.body.musician.notes, 'Private pastoral note');
-    assert.strictEqual(otherAsAdmin.body.musician.household_address, '88 Private Lane');
+    // Pastor & Admin viewing another person: sees everything including phone, email, and household_address
+    for (const r of ['pastor', 'admin']) {
+      const otherRes = await req(`/api/musicians/${m2Id}`, r);
+      assert.strictEqual(otherRes.status, 200);
+      assert.strictEqual(otherRes.body.musician.phone, '+60129999999');
+      assert.strictEqual(otherRes.body.musician.email, 'other@test.local');
+      assert.strictEqual(otherRes.body.musician.address, '999 Secret Rd');
+      assert.strictEqual(otherRes.body.musician.notes, 'Private pastoral note');
+      assert.strictEqual(otherRes.body.musician.household_address, '88 Private Lane');
+    }
 
     // Households endpoint: member gets 403, leader and admin pass role guard (200)
     const hhMember = await req('/api/musicians/households', 'member');

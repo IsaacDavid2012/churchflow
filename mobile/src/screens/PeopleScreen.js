@@ -26,6 +26,7 @@ export default function PeopleScreen({ user, isDark = false }) {
   const userRole = (user?.role || '').toLowerCase();
   const isAdmin = userRole === 'admin';
   const isMember = userRole === 'member';
+  const canViewOthersContact = ['admin', 'pastor'].includes(userRole);
   const [people, setPeople] = useState([]);
   const [positions, setPositions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -187,10 +188,19 @@ export default function PeopleScreen({ user, isDark = false }) {
       const minNames = Array.from(new Set(selPositions.map((p) => p.ministry).filter(Boolean)));
       const derivedMinistry = minNames.length > 0 ? minNames.join(', ') : 'None';
 
+      const canEditContact =
+        !editingPerson ||
+        canViewOthersContact ||
+        Boolean(editingPerson.user_id && user?.id && String(editingPerson.user_id) === String(user.id));
+
       const payload = {
         name: name.trim(),
-        email: email.trim() || undefined,
-        phone: phone.trim() || undefined,
+        ...(canEditContact
+          ? {
+              email: email.trim() || undefined,
+              phone: phone.trim() || undefined,
+            }
+          : {}),
         role: role || 'member',
         roles: selectedRoles,
         ministry: derivedMinistry,
@@ -589,26 +599,32 @@ export default function PeopleScreen({ user, isDark = false }) {
                 placeholderTextColor={colors.subText}
               />
 
-              <Text style={[styles.inputLabel, { color: colors.subText }]}>Email Address</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                placeholder="isaac@jesusmyrock.org"
-                placeholderTextColor={colors.subText}
-              />
+              {(!editingPerson ||
+                canViewOthersContact ||
+                Boolean(editingPerson.user_id && user?.id && String(editingPerson.user_id) === String(user.id))) && (
+                <>
+                  <Text style={[styles.inputLabel, { color: colors.subText }]}>Email Address</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
+                    value={email}
+                    onChangeText={setEmail}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    placeholder="isaac@jesusmyrock.org"
+                    placeholderTextColor={colors.subText}
+                  />
 
-              <Text style={[styles.inputLabel, { color: colors.subText }]}>Phone / WhatsApp Number</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
-                value={phone}
-                onChangeText={setPhone}
-                keyboardType="phone-pad"
-                placeholder="+60176001484"
-                placeholderTextColor={colors.subText}
-              />
+                  <Text style={[styles.inputLabel, { color: colors.subText }]}>Phone / WhatsApp Number</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
+                    value={phone}
+                    onChangeText={setPhone}
+                    keyboardType="phone-pad"
+                    placeholder="+60176001484"
+                    placeholderTextColor={colors.subText}
+                  />
+                </>
+              )}
 
               {/* System Access Role (Admin Editable, Read-only for Others) */}
               <Text style={[styles.inputLabel, { color: colors.subText }]}>

@@ -2,9 +2,8 @@ const { ROLES, hasRole } = require('../../../shared/roles');
 
 /**
  * Role-based PII serializer for musician records.
- * - member (and not own record): name, roles, ministry, status, serving stats ONLY
- * - leader / manager: adds phone, email
- * - admin / pastor (or own record): adds address, birthday, gender, notes, household
+ * - admin / pastor (or own record): full contact & personal fields (phone, email, address, birthday, gender, notes, household)
+ * - manager / leader / member (other records): name, roles, ministry, status, serving stats ONLY
  */
 function serializeMusician(row, viewer = null) {
   if (!row) return null;
@@ -42,14 +41,6 @@ function serializeMusician(row, viewer = null) {
       gender: row.gender,
       address: row.address,
       notes: row.notes,
-    };
-  }
-
-  if (hasRole(role, [ROLES.MANAGER, ROLES.LEADER])) {
-    return {
-      ...base,
-      email: row.email,
-      phone: row.phone,
     };
   }
 

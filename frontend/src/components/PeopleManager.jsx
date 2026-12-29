@@ -38,6 +38,7 @@ const SYSTEM_ROLE_STYLES = {
 export default function PeopleManager({ currentUser }) {
   const isAdmin = currentUser?.role === 'admin';
   const isMember = currentUser?.role === 'member';
+  const canViewOthersContact = ['admin', 'pastor'].includes((currentUser?.role || '').toLowerCase());
 
   const [people, setPeople] = useState([]);
   const [ministries, setMinistries] = useState([]);
@@ -206,11 +207,20 @@ export default function PeopleManager({ currentUser }) {
     const minNames = Array.from(new Set(selPositions.map((p) => p.ministry).filter(Boolean)));
     const derivedMinistry = minNames.length > 0 ? minNames.join(', ') : 'None';
 
+    const canEditContact =
+      !editingPerson ||
+      canViewOthersContact ||
+      Boolean(editingPerson.user_id && currentUser?.id && String(editingPerson.user_id) === String(currentUser.id));
+
     const payload = {
       ...personForm,
       ministry: derivedMinistry,
       roles: rolesArray,
     };
+    if (!canEditContact) {
+      delete payload.email;
+      delete payload.phone;
+    }
 
     try {
       if (editingPerson) {
@@ -507,28 +517,32 @@ export default function PeopleManager({ currentUser }) {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">Email</label>
-                  <input
-                    type="email"
-                    value={personForm.email}
-                    onChange={(e) => setPersonForm({ ...personForm, email: e.target.value })}
-                    placeholder="isaac@jesusmyrock.org"
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
-                  />
+              {(!editingPerson ||
+                canViewOthersContact ||
+                (editingPerson.user_id && currentUser?.id && String(editingPerson.user_id) === String(currentUser.id))) && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">Email</label>
+                    <input
+                      type="email"
+                      value={personForm.email}
+                      onChange={(e) => setPersonForm({ ...personForm, email: e.target.value })}
+                      placeholder="isaac@jesusmyrock.org"
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">Phone</label>
+                    <input
+                      type="text"
+                      value={personForm.phone}
+                      onChange={(e) => setPersonForm({ ...personForm, phone: e.target.value })}
+                      placeholder="+1 (555) 762-0101"
+                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">Phone</label>
-                  <input
-                    type="text"
-                    value={personForm.phone}
-                    onChange={(e) => setPersonForm({ ...personForm, phone: e.target.value })}
-                    placeholder="+1 (555) 762-0101"
-                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-red-500"
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
