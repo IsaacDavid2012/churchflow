@@ -40,6 +40,25 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
       impure: true,
       implementation: () => uuidv4(),
     });
+    memDb.public.registerFunction({
+      name: 'trim',
+      args: ['text'],
+      returns: 'text',
+      implementation: (str) => (str == null ? null : String(str).trim()),
+    });
+    memDb.public.registerFunction({
+      name: 'length',
+      args: ['text'],
+      returns: 'integer',
+      implementation: (str) => (str == null ? null : String(str).length),
+    });
+    memDb.public.registerFunction({
+      name: 'regexp_replace',
+      args: ['text', 'text', 'text', 'text'],
+      returns: 'text',
+      implementation: (str, pattern, replacement, flags) =>
+        str == null ? null : String(str).replace(new RegExp(pattern, flags || ''), replacement),
+    });
     const schemaSql = fs.readFileSync(path.join(__dirname, '../src/db/schema.sql'), 'utf8');
     memDb.public.none(
       schemaSql
@@ -48,7 +67,10 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     );
     const adapter = memDb.adapters.createPg();
     memPool = new adapter.Pool();
-    db.query = (text, params) => memPool.query(text, params);
+    db.query = (text, params) => {
+      const sql = typeof text === 'string' ? text.replace(/s\.service_date::text/g, 's.service_date') : text;
+      return memPool.query(sql, params);
+    };
     db.getClient = () => memPool.connect();
 
     for (const r of ['admin', 'leader', 'member']) {
@@ -238,5 +260,27 @@ describe('F-08 (Swap vs Blackout) & F-10 (Role-Based PII Serializer)', () => {
     } finally {
       db.query = origDbQuery;
     }
+  });
+
+  test('B3: GET /api/public/avail/:token includes minimal musician_directory while keeping deprecated fields', async () => {
+    const res = await fetch(`${baseUrl}/api/public/avail/tok-f08-1`);
+    assert.strictEqual(res.status, 200);
+    const body = await res.json();
+
+    // Backward-compatible deprecated fields remain present
+    assert.ok(Array.isArray(body.musicians) && body.musicians.length >= 2);
+    const legacyOther = body.musicians.find((m) => m.id === m2Id);
+    assert.ok(legacyOther);
+    assert.ok('current_status' in legacyOther);
+    assert.ok('responded_at' in legacyOther);
+
+    // New minimal musician_directory has only id + display_name (first name + last initial), no phone/email/surname
+    assert.ok(Array.isArray(body.musician_directory) && body.musician_directory.length === body.musicians.length);
+    const dirOther = body.musician_directory.find((m) => m.id === m2Id);
+    assert.deepStrictEqual(Object.keys(dirOther).sort(), ['display_name', 'id']);
+    assert.strictEqual(dirOther.display_name, 'Other M.');
+    assert.strictEqual(dirOther.phone, undefined);
+    assert.strictEqual(dirOther.email, undefined);
+    assert.ok(!dirOther.display_name.includes('Member'), 'Full surname must not appear in display_name');
   });
 });

@@ -676,6 +676,7 @@
     const token = window.location.pathname.split('/').pop();
     let serviceData = null;
     let assignmentsList = [];
+    let musicianDirectory = [];
     let churchData = null;
     let activeClaimed = null; // { musician_id, musician_name, claim_token, status }
 
@@ -754,6 +755,7 @@
         const data = await res.json();
         serviceData = data.service;
         assignmentsList = data.assignments || [];
+        musicianDirectory = Array.isArray(data.musician_directory) ? data.musician_directory : [];
         churchData = data.church;
         activeClaimed = getStoredClaim();
         render();
@@ -1004,21 +1006,28 @@
     function render() {
       const app = document.getElementById('app');
 
+      // Map minimal public directory (id -> display_name) for privacy-safe rendering
+      const directoryById = {};
+      for (const entry of (typeof musicianDirectory !== 'undefined' ? musicianDirectory : [])) {
+        if (entry && entry.id) directoryById[entry.id] = entry.display_name;
+      }
+
       // Group assignments uniquely by position
       const grouped = {};
       for (const a of assignmentsList) {
         const name = a.position_name || 'Position';
+        const displayName = (a.musician_id && directoryById[a.musician_id]) || a.musician_name || null;
         if (!grouped[name]) {
           grouped[name] = {
             position_name: name,
             musician_id: a.musician_id || null,
-            musician: a.musician_name || null,
+            musician: displayName,
             has_phone: a.has_phone !== undefined ? a.has_phone : true,
-            status: a.status || (a.musician_name ? 'pending' : 'vacant')
+            status: a.status || (displayName ? 'pending' : 'vacant')
           };
-        } else if (a.musician_name && !grouped[name].musician) {
+        } else if (displayName && !grouped[name].musician) {
           grouped[name].musician_id = a.musician_id;
-          grouped[name].musician = a.musician_name;
+          grouped[name].musician = displayName;
           grouped[name].has_phone = a.has_phone !== undefined ? a.has_phone : true;
           grouped[name].status = a.status || 'pending';
         }

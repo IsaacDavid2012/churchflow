@@ -5,6 +5,14 @@ const db = require('../config/db');
 const { JWT_SECRET } = require('../middleware/auth');
 const { handleMusicianDeclined } = require('../services/shuffleService');
 
+function formatPublicDisplayName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Volunteer';
+  if (parts.length === 1) return parts[0];
+  const lastInitial = parts[parts.length - 1][0].toUpperCase();
+  return `${parts[0]} ${lastInitial}.`;
+}
+
 // GET /api/public/avail/:token - Musician view data
 router.get('/avail/:token', async (req, res) => {
   const { token } = req.params;
@@ -100,11 +108,21 @@ router.get('/avail/:token', async (req, res) => {
       // church_profile table might be optional in tests
     }
 
+    // Minimal public directory (id + first name & last initial only) for Phase 1 privacy hardening
+    const musician_directory = musiciansRes.rows.map((m) => ({
+      id: m.id,
+      display_name: formatPublicDisplayName(m.name),
+    }));
+
     res.json({
       service,
       is_expired: isExpired,
       assignments: assignRes.rows,
+      // DEPRECATED: `musicians` (including full names, `current_status`, and `responded_at`)
+      // is kept for backward compatibility with older installed mobile/web builds (<= v1.4.0)
+      // and will be removed in a future release once all clients migrate to `musician_directory`.
       musicians: musiciansRes.rows,
+      musician_directory,
       church,
     });
   } catch (err) {

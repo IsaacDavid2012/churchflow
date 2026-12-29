@@ -39,6 +39,7 @@ export default function PublicConfirmScreen({ token, onDone }) {
   }, [token]);
 
   const handleSelectMusician = (m) => {
+    const label = m.display_name || m.name;
     if (claimToken && selectedMusician?.id === m.id) {
       // Already verified for this person
       return;
@@ -46,13 +47,13 @@ export default function PublicConfirmScreen({ token, onDone }) {
 
     Alert.alert(
       'Confirm Identity',
-      `You selected ${m.name}. Once confirmed, this phone will be linked to ${m.name} for this service.\n\nIs this you?`,
+      `You selected ${label}. Once confirmed, this phone will be linked to ${label} for this service.\n\nIs this you?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Yes, this is me',
           onPress: () => {
-            setSelectedMusician(m);
+            setSelectedMusician({ ...m, name: label });
             if (m.has_phone === false) {
               Alert.alert(
                 'Phone Not Registered',
@@ -162,7 +163,8 @@ export default function PublicConfirmScreen({ token, onDone }) {
           <View style={{ marginTop: 16 }}>
             <Text style={styles.stepTitle}>1. Select Your Name</Text>
             <View style={styles.musicianList}>
-              {data.musicians?.map((m) => {
+              {(data.musician_directory || data.musicians || []).map((m) => {
+                const label = m.display_name || m.name;
                 const isSelected = selectedMusician?.id === m.id;
                 const isLockedOther = claimToken && selectedMusician && selectedMusician.id !== m.id;
 
@@ -179,11 +181,13 @@ export default function PublicConfirmScreen({ token, onDone }) {
                   >
                     <View style={styles.musicianRow}>
                       <Text style={[styles.musicianName, isSelected && styles.musicianNameSelected]}>
-                        {m.name} {isSelected && claimToken ? ' (YOU)' : ''}
+                        {label} {isSelected && claimToken ? ' (YOU)' : ''}
                       </Text>
                       {isLockedOther && <Text style={styles.lockedBadge}>🔒 Locked</Text>}
                     </View>
-                    <Text style={styles.musicianRoles}>{m.roles?.join(', ')}</Text>
+                    {Array.isArray(m.roles) && m.roles.length > 0 && (
+                      <Text style={styles.musicianRoles}>{m.roles.join(', ')}</Text>
+                    )}
                   </TouchableOpacity>
                 );
               })}
