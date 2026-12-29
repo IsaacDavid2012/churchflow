@@ -60,6 +60,25 @@ describe('All 8 New Features + WhatsApp Parity', () => {
     assert.strictEqual(assign.musician_id, d2, 'Ben should be scheduled because Alex has a blackout date');
   });
 
+  test('1b. Blackout Dates: Excludes volunteer who previously marked available then added a blackout', async () => {
+    const posId = (await dbClient.query("INSERT INTO positions_template (name, sort_order) VALUES ('Drums', 1) RETURNING id")).rows[0].id;
+    const d1 = (await dbClient.query("INSERT INTO musicians (name, phone, roles, active) VALUES ('Alex AvailableThenAway', '+60121112223', ARRAY['Drums'], true) RETURNING id")).rows[0].id;
+    const d2 = (await dbClient.query("INSERT INTO musicians (name, phone, roles, active) VALUES ('Ben Available', '+60123334445', ARRAY['Drums'], true) RETURNING id")).rows[0].id;
+
+    const svcId = (await dbClient.query("INSERT INTO services (service_date, token, status) VALUES ('2026-12-21', 'tok-blk-avail-1', 'availability_open') RETURNING id")).rows[0].id;
+
+    // Both respond available first
+    await dbClient.query("INSERT INTO availability (musician_id, service_id, status) VALUES ($1, $2, 'available'), ($3, $2, 'available')", [d1, svcId, d2]);
+
+    // Alex later adds a blackout date for that service
+    await blackoutService.addBlackout(dbClient, { musicianId: d1, startDate: '2026-12-21', reason: 'Family trip' });
+
+    await autoShuffleService(dbClient, svcId, { includeBackup: false });
+
+    const assign = (await dbClient.query("SELECT musician_id FROM assignments WHERE service_id = $1 AND position_id = $2 AND role_slot = 'primary'", [svcId, posId])).rows[0];
+    assert.strictEqual(assign.musician_id, d2, 'Ben should be scheduled even though Alex previously marked available');
+  });
+
   test('2. Peer Swap Workflow: Teammate accepts -> queues Admin Approval -> Admin approves swap', async () => {
     const posId = (await dbClient.query("INSERT INTO positions_template (name, sort_order) VALUES ('Keys', 1) RETURNING id")).rows[0].id;
     const m1 = (await dbClient.query("INSERT INTO musicians (name, phone, roles, active) VALUES ('Rachel Keys', '+60125550001', ARRAY['Keys'], true) RETURNING id")).rows[0].id;

@@ -146,11 +146,10 @@ function getEligibleCandidatesForPosition(
   }
 
   return fairnessRankings.filter((m) => {
-    // 1. Availability check
+    // 1. Availability check (declined/blacked-out musicians are always excluded)
+    if (declinedMusicianIds && declinedMusicianIds.has(m.id)) return false;
     if (requireAvailable) {
       if (availableMusicianIds && !availableMusicianIds.has(m.id)) return false;
-    } else {
-      if (declinedMusicianIds && declinedMusicianIds.has(m.id)) return false;
     }
 
     // 2. Must not be the worship leader
@@ -238,7 +237,10 @@ async function autoShuffleService(outerDbClient, serviceId, options = {}) {
   // 4. Compute fairness rankings fresh and exclude musicians on blackout dates
   const fairnessRankings = await computeFairnessRankings(dbClient, service.service_date);
   const blackoutIds = await getBlackoutMusicianIdsForDate(dbClient, service.service_date);
-  blackoutIds.forEach((bId) => declinedMusicianIds.add(bId));
+  blackoutIds.forEach((bId) => {
+    declinedMusicianIds.add(bId);
+    availableMusicianIds.delete(bId);
+  });
 
   // Purge any legacy backup rows when running in single-lineup mode
   if (!includeBackup) {
