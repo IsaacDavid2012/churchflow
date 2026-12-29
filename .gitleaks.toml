@@ -1,0 +1,13 @@
+title = "ServeSync / ChurchFlow Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Allow non-secret demo service slug in seed.js:263"
+paths = [
+  '''^backend/src/db/seed\.js$''',
+]
+regexes = [
+  '''jesus-my-rock-sun-10am''',
+]
