@@ -2,7 +2,7 @@
   "expo": {
     "name": "ChurchFlow",
     "slug": "churchflow",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -15,6 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "art.creativeclicks.churchflow",
+      "buildNumber": "2",
       "infoPlist": {
         "LSSupportsOpeningDocumentsInPlace": true,
         "UISupportsDocumentBrowser": true,
@@ -57,6 +58,7 @@
     },
     "android": {
       "package": "art.creativeclicks.churchflow",
+      "versionCode": 7,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
